@@ -1,0 +1,6 @@
+{
+  "name": "Triage",
+  "description": "A keyboard-driven, Vim-inspired task workspace with drag-and-drop prioritization, backlog management, and OBE archival.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

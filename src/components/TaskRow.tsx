@@ -1,0 +1,322 @@
+import React from 'react';
+import {
+  ArchiveX,
+  ArrowUpRight,
+  Check,
+  GripVertical,
+  Inbox,
+  Lightbulb,
+  Minus,
+  Trash2,
+} from 'lucide-react';
+import { Task } from '../types/task';
+import {
+  formatExactDateTime,
+  formatRelativeAge,
+  getTaskDisplayTimestamp,
+} from '../utils/taskReducer';
+
+interface TaskRowProps {
+  task: Task;
+  index: number;
+  selectedIndex: number;
+  relativeNumbers: boolean;
+  isSelected: boolean;
+  isDragging: boolean;
+  dropPlacement: 'before' | 'after' | null;
+  canReorder: boolean;
+  onSelect: (taskId: string) => void;
+  onInspect: (taskId: string) => void;
+  onToggleComplete: (taskId: string) => void;
+  onMoveToBacklog: (taskId: string) => void;
+  onPromoteToActive: (taskId: string) => void;
+  onRequestObe: (taskId: string) => void;
+  onDelete: (taskId: string) => void;
+  onDragStart: (taskId: string, event: React.DragEvent<HTMLDivElement>) => void;
+  onDragOver: (taskId: string, event: React.DragEvent<HTMLDivElement>) => void;
+  onDrop: (taskId: string, event: React.DragEvent<HTMLDivElement>) => void;
+  onDragEnd: () => void;
+}
+
+const PRIORITY_STYLE: Record<1 | 2 | 3, { label: string; className: string }> = {
+  1: { label: 'P1', className: 'text-[#F2A93B] font-semibold' },
+  2: { label: 'P2', className: 'text-[#A0AABB] font-medium' },
+  3: { label: 'P3', className: 'text-[#737E91]' },
+};
+
+export function TaskRow({
+  task,
+  index,
+  selectedIndex,
+  relativeNumbers,
+  isSelected,
+  isDragging,
+  dropPlacement,
+  canReorder,
+  onSelect,
+  onInspect,
+  onToggleComplete,
+  onMoveToBacklog,
+  onPromoteToActive,
+  onRequestObe,
+  onDelete,
+  onDragStart,
+  onDragOver,
+  onDrop,
+  onDragEnd,
+}: TaskRowProps) {
+  const isCompleted = task.bucket === 'completed';
+  const isObe = task.bucket === 'obe';
+  const isIdea = task.bucket === 'ideas';
+  const priorityInfo = PRIORITY_STYLE[task.priority];
+  const displayTime = getTaskDisplayTimestamp(task);
+  const exactTimestamp = formatExactDateTime(displayTime.iso);
+
+  const lineNumber =
+    relativeNumbers && selectedIndex >= 0 && index !== selectedIndex
+      ? String(Math.abs(index - selectedIndex)).padStart(2, ' ')
+      : String(index + 1).padStart(2, '0');
+
+  return (
+    <div
+      data-testid={`task-row-${task.id}`}
+      data-selected={isSelected ? 'true' : 'false'}
+      data-rank={index + 1}
+      draggable={canReorder}
+      onDragStart={(e) => onDragStart(task.id, e)}
+      onDragOver={(e) => onDragOver(task.id, e)}
+      onDrop={(e) => onDrop(task.id, e)}
+      onDragEnd={onDragEnd}
+      className={`group relative flex items-center gap-3 border-b border-[#181C24] px-3 py-2.5 transition-colors duration-150 sm:px-5 ${
+        isDragging
+          ? 'opacity-40 bg-[#141820]'
+          : isSelected
+            ? 'bg-[#151A22]'
+            : 'bg-transparent hover:bg-[#11151C]'
+      }`}
+    >
+      {/* Drop insertion line */}
+      {dropPlacement === 'before' && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-3 top-0 z-10 h-[2px] bg-[#E5A93C]"
+        />
+      )}
+      {dropPlacement === 'after' && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-3 bottom-0 z-10 h-[2px] bg-[#E5A93C]"
+        />
+      )}
+
+      {/* Cursor + Line/Rank Gutter */}
+      <div className="flex w-11 shrink-0 items-center justify-end gap-1.5 font-mono text-xs tabular-nums select-none">
+        <span
+          aria-hidden="true"
+          className={`w-2.5 text-center transition-opacity ${
+            isSelected ? 'text-[#E5A93C] opacity-100' : 'opacity-0'
+          }`}
+        >
+          ▸
+        </span>
+        <span
+          className={
+            isSelected ? 'text-[#E5A93C] font-medium' : 'text-[#5E6778]'
+          }
+        >
+          {lineNumber}
+        </span>
+      </div>
+
+      {/* Drag Handle */}
+      <span
+        aria-hidden="true"
+        title={
+          canReorder
+            ? 'Drag to prioritize (J / K or Shift+↓ / ↑) or drop onto a sidebar buffer/workspace'
+            : undefined
+        }
+        className={`hidden shrink-0 text-[#555E6F] transition-colors sm:inline-flex ${
+          canReorder
+            ? 'cursor-grab active:cursor-grabbing group-hover:text-[#909AAE]'
+            : 'opacity-25'
+        }`}
+      >
+        <GripVertical className="h-4 w-4" />
+      </span>
+
+      {/* Completion / Ideas / OBE Status Toggle */}
+      <button
+        type="button"
+        role="checkbox"
+        aria-checked={isCompleted}
+        title={
+          isCompleted
+            ? 'Reopen task to Active (c / Space)'
+            : 'Mark completed (c / Space)'
+        }
+        aria-label={
+          isCompleted
+            ? `Reopen "${task.title}"`
+            : isObe
+              ? `Mark OBE task "${task.title}" completed`
+              : `Mark "${task.title}" completed`
+        }
+        onClick={(e) => {
+          e.stopPropagation();
+          onToggleComplete(task.id);
+        }}
+        className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-[4px] border transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#E5A93C] ${
+          isCompleted
+            ? 'border-[#34D399]/70 bg-[#34D399]/15 text-[#34D399]'
+            : isObe
+              ? 'border-[#384152] bg-[#12161D] text-[#7D8799] hover:border-[#E5A93C] hover:text-[#E5A93C]'
+              : isIdea
+                ? 'border-[#334663] bg-[#101826] text-[#60A5FA] hover:border-[#60A5FA]'
+                : 'border-[#384152] bg-[#0E1116] text-transparent hover:border-[#E5A93C]'
+        }`}
+      >
+        {isObe ? (
+          <Minus className="h-3 w-3 stroke-[2.5]" />
+        ) : isIdea ? (
+          <Lightbulb className="h-3 w-3 stroke-[2.2]" />
+        ) : (
+          <Check className="h-3.5 w-3.5 stroke-[2.5]" />
+        )}
+      </button>
+
+      {/* Task Title & Clean Unboxed Metadata */}
+      <button
+        type="button"
+        onClick={() => onSelect(task.id)}
+        onDoubleClick={() => onInspect(task.id)}
+        title="Click to select (j / k) · Double-click to inspect (Enter / e)"
+        aria-label={`Select task "${task.title}"`}
+        className="min-w-0 flex-1 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E5A93C] rounded-sm"
+      >
+        <div
+          className={`truncate text-[14.5px] leading-snug ${
+            isCompleted
+              ? 'text-[#848E9F] line-through decoration-[#4B5364]'
+              : isObe
+                ? 'text-[#8F98A8] line-through decoration-[#5E6778]'
+                : isSelected
+                  ? 'text-[#F6F8FB] font-medium'
+                  : 'text-[#DCE1EA]'
+          }`}
+        >
+          {task.title}
+        </div>
+
+        <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-[11.5px] leading-tight text-[#7B8598]">
+          <span className={priorityInfo.className}>{priorityInfo.label}</span>
+          <span aria-hidden="true" className="text-[#3C4454]">
+            ·
+          </span>
+          <span className="text-[#8E98AB]">{task.area}</span>
+
+          {isObe && task.obeReason && (
+            <>
+              <span aria-hidden="true" className="text-[#3C4454]">
+                ·
+              </span>
+              <span className="truncate max-w-[360px] text-[#A9B2C3]">
+                OBE: {task.obeReason}
+              </span>
+            </>
+          )}
+
+          {!isObe && task.notes && (
+            <>
+              <span aria-hidden="true" className="hidden text-[#3C4454] md:inline">
+                ·
+              </span>
+              <span className="hidden truncate max-w-[320px] text-[#788296] md:inline">
+                {task.notes}
+              </span>
+            </>
+          )}
+
+          <span aria-hidden="true" className="text-[#3C4454]">
+            ·
+          </span>
+          <time
+            dateTime={displayTime.iso}
+            data-testid={`task-age-${task.id}`}
+            title={exactTimestamp ? `${displayTime.label} ${exactTimestamp}` : undefined}
+            className="tabular-nums text-[#6E788B] transition-colors hover:text-[#C5CEDD] underline decoration-dotted decoration-transparent hover:decoration-[#5B6577] underline-offset-2"
+          >
+            {formatRelativeAge(displayTime.iso)}
+          </time>
+        </div>
+      </button>
+
+      {/* Row Quick Actions (visible on selected row or hover) */}
+      <div
+        className={`flex shrink-0 items-center gap-1 transition-opacity duration-150 ${
+          isSelected
+            ? 'opacity-100'
+            : 'opacity-0 group-hover:opacity-100 focus-within:opacity-100'
+        }`}
+      >
+        {task.bucket !== 'active' && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onPromoteToActive(task.id);
+            }}
+            title="Promote to Active (a)"
+            aria-label={`Promote "${task.title}" to Active`}
+            className="flex h-8 w-8 items-center justify-center rounded text-[#8E98AB] transition-colors hover:bg-[#1D232E] hover:text-[#E5A93C] focus-visible:outline-2 focus-visible:outline-[#E5A93C]"
+          >
+            <ArrowUpRight className="h-3.5 w-3.5" />
+          </button>
+        )}
+
+        {(task.bucket === 'active' || task.bucket === 'ideas') && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onMoveToBacklog(task.id);
+            }}
+            title="Move to Backlog (b)"
+            aria-label={`Move "${task.title}" to Backlog`}
+            className="flex h-8 w-8 items-center justify-center rounded text-[#8E98AB] transition-colors hover:bg-[#1D232E] hover:text-[#E6EAF0] focus-visible:outline-2 focus-visible:outline-[#E5A93C]"
+          >
+            <Inbox className="h-3.5 w-3.5" />
+          </button>
+        )}
+
+        {task.bucket !== 'obe' && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onRequestObe(task.id);
+            }}
+            title="Mark OBE — Overcome By Events (x)"
+            aria-label={`Mark "${task.title}" as OBE`}
+            className="flex h-8 w-8 items-center justify-center rounded text-[#8E98AB] transition-colors hover:bg-[#1D232E] hover:text-[#E5A93C] focus-visible:outline-2 focus-visible:outline-[#E5A93C]"
+          >
+            <ArchiveX className="h-3.5 w-3.5" />
+          </button>
+        )}
+
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onDelete(task.id);
+          }}
+          title="Delete task (dd)"
+          aria-label={`Delete "${task.title}"`}
+          className="flex h-8 w-8 items-center justify-center rounded text-[#8E98AB] transition-colors hover:bg-[#2A191C] hover:text-[#F87171] focus-visible:outline-2 focus-visible:outline-[#E5A93C]"
+        >
+          <Trash2 className="h-3.5 w-3.5" />
+        </button>
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,177 @@
+{
+  "entities": {
+    "UserWorkspace": {
+      "title": "UserWorkspace",
+      "description": "Private per-user root metadata document isolating each authenticated user's workspaces and tasks.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the account owner."
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Private display name shown to the owner inside their app."
+        },
+        "seeded": {
+          "type": "boolean",
+          "description": "Whether initial starter workspaces and tasks have been provisioned for this account."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the account root was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest account root update."
+        }
+      },
+      "required": ["ownerId", "displayName", "seeded", "createdAt", "updatedAt"]
+    },
+    "Workspace": {
+      "title": "Workspace",
+      "description": "A user-created workspace (e.g. Work, Homelab, Personal) that groups an independent set of task queues.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the workspace owner."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "description": "Display name of the workspace."
+        },
+        "order": {
+          "type": "number",
+          "description": "Non-negative display order of the workspace in the switcher."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable server timestamp when the workspace was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp updated on every write."
+        }
+      },
+      "required": ["ownerId", "name", "order", "createdAt", "updatedAt"]
+    },
+    "Task": {
+      "title": "Task",
+      "description": "A single task or forming idea inside one of a user's private workspaces.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the task owner. Must match parent userId and request.auth.uid."
+        },
+        "workspaceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Identifier of the workspace this task belongs to."
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 240,
+          "description": "Concise task title or forming research idea."
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 4000,
+          "description": "Optional implementation details, investigation questions, or context."
+        },
+        "bucket": {
+          "type": "string",
+          "enum": ["active", "ideas", "backlog", "completed", "obe"],
+          "description": "Current workflow buffer for the task."
+        },
+        "priority": {
+          "type": "integer",
+          "enum": [1, 2, 3],
+          "description": "Priority tier (1 = high, 2 = normal, 3 = low)."
+        },
+        "area": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "pattern": "^[a-z0-9_\\-]+$",
+          "description": "Short lowercase category tag."
+        },
+        "order": {
+          "type": "number",
+          "description": "Non-negative priority rank within the current workspace and buffer."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable server timestamp when the task was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp updated on every write."
+        },
+        "completedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Optional server timestamp when moved to completed (null otherwise)."
+        },
+        "obeReason": {
+          "type": "string",
+          "maxLength": 240,
+          "description": "Optional explanation when archived as Overcome By Events."
+        },
+        "obeAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Optional server timestamp when archived as OBE (null otherwise)."
+        }
+      },
+      "required": [
+        "ownerId",
+        "workspaceId",
+        "title",
+        "notes",
+        "bucket",
+        "priority",
+        "area",
+        "order",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserWorkspace" },
+      "description": "Private account root document owned exclusively by {userId}. Acts as the Master Gate parent for all subcollection writes."
+    },
+    "/users/{userId}/workspaces/{workspaceId}": {
+      "schema": { "$ref": "#/entities/Workspace" },
+      "description": "User-defined workspaces (e.g. Work, Homelab, Personal) owned exclusively by {userId}."
+    },
+    "/users/{userId}/tasks/{taskId}": {
+      "schema": { "$ref": "#/entities/Task" },
+      "description": "Private tasks and research ideas scoped to a workspaceId and owned exclusively by {userId}."
+    }
+  }
+}

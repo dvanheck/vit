@@ -1,0 +1,236 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 0: Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Phase 3: Hardened global primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isVerifiedOwner(userId) {
+      return isVerifiedUser() && isValidId(userId) && request.auth.uid == userId;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function parentWorkspaceExists(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId)) &&
+        get(/databases/$(database)/documents/users/$(userId)).data.ownerId == request.auth.uid;
+    }
+
+    // Pillar 2: Validation blueprint for UserWorkspace root document
+    function isValidUserWorkspace(data, userId) {
+      return data.keys().hasAll(['ownerId', 'displayName', 'seeded', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerId', 'displayName', 'seeded', 'createdAt', 'updatedAt']) &&
+        data.ownerId is string &&
+        isValidId(data.ownerId) &&
+        data.ownerId == request.auth.uid &&
+        data.ownerId == userId &&
+        data.displayName is string &&
+        data.displayName.size() <= 120 &&
+        data.seeded is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // Pillar 2: Validation blueprint for Workspace subcollection
+    function isValidWorkspace(data, userId) {
+      return data.keys().hasAll(['ownerId', 'name', 'order', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerId', 'name', 'order', 'createdAt', 'updatedAt']) &&
+        data.ownerId is string &&
+        isValidId(data.ownerId) &&
+        data.ownerId == request.auth.uid &&
+        data.ownerId == userId &&
+        data.name is string &&
+        data.name.size() >= 1 &&
+        data.name.size() <= 40 &&
+        data.order is number &&
+        data.order >= 0 &&
+        data.order <= 1000 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // Pillar 2: Validation blueprint for Task (synchronized verbatim with firebase-blueprint.json)
+    function isValidTask(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'title',
+          'notes',
+          'bucket',
+          'priority',
+          'area',
+          'order',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId',
+          'workspaceId',
+          'title',
+          'notes',
+          'bucket',
+          'priority',
+          'area',
+          'order',
+          'createdAt',
+          'updatedAt',
+          'completedAt',
+          'obeReason',
+          'obeAt'
+        ]) &&
+        data.ownerId is string &&
+        isValidId(data.ownerId) &&
+        data.ownerId == request.auth.uid &&
+        data.ownerId == userId &&
+        (!('workspaceId' in data) || isValidId(data.workspaceId)) &&
+        data.title is string &&
+        data.title.size() >= 1 &&
+        data.title.size() <= 240 &&
+        data.notes is string &&
+        data.notes.size() <= 4000 &&
+        data.bucket is string &&
+        data.bucket in ['active', 'ideas', 'backlog', 'completed', 'obe'] &&
+        data.priority is int &&
+        data.priority in [1, 2, 3] &&
+        data.area is string &&
+        data.area.size() >= 1 &&
+        data.area.size() <= 32 &&
+        data.area.matches('^[a-z0-9_\\-]+$') &&
+        data.order is number &&
+        data.order >= 0 &&
+        data.order <= 1000000 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp &&
+        (!('completedAt' in data) || data.completedAt == null || data.completedAt is timestamp) &&
+        (!('obeAt' in data) || data.obeAt == null || data.obeAt is timestamp) &&
+        (!('obeReason' in data) || data.obeReason == null || (data.obeReason is string && data.obeReason.size() <= 240));
+    }
+
+    // Collection: /users/{userId} (strictly private per-user root)
+    match /users/{userId} {
+      allow get: if isVerifiedOwner(userId) && (resource == null || existing().ownerId == request.auth.uid);
+      allow list: if false;
+
+      allow create: if isVerifiedOwner(userId) &&
+        isValidUserWorkspace(incoming(), userId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedOwner(userId) &&
+        isValidUserWorkspace(incoming(), userId) &&
+        existing().ownerId == request.auth.uid &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['seeded', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'seeded', 'updatedAt'])
+        );
+
+      allow delete: if isVerifiedOwner(userId) && existing().ownerId == request.auth.uid;
+
+      // Subcollection: /users/{userId}/workspaces/{workspaceId}
+      match /workspaces/{workspaceId} {
+        allow get: if isVerifiedOwner(userId) &&
+          isValidId(workspaceId) &&
+          (resource == null || existing().ownerId == request.auth.uid);
+
+        allow list: if isVerifiedOwner(userId) &&
+          existing().ownerId == request.auth.uid;
+
+        allow create: if isVerifiedOwner(userId) &&
+          isValidId(workspaceId) &&
+          isValidWorkspace(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          parentWorkspaceExists(userId);
+
+        allow update: if isVerifiedOwner(userId) &&
+          isValidId(workspaceId) &&
+          isValidWorkspace(incoming(), userId) &&
+          existing().ownerId == request.auth.uid &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          parentWorkspaceExists(userId) &&
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['order', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'order', 'updatedAt'])
+          );
+
+        allow delete: if isVerifiedOwner(userId) &&
+          isValidId(workspaceId) &&
+          existing().ownerId == request.auth.uid &&
+          parentWorkspaceExists(userId);
+      }
+
+      // Subcollection: /users/{userId}/tasks/{taskId}
+      match /tasks/{taskId} {
+        allow get: if isVerifiedOwner(userId) &&
+          isValidId(taskId) &&
+          (resource == null || existing().ownerId == request.auth.uid);
+
+        // Pillar 8: Secure list query without get()/exists() cost explosion
+        allow list: if isVerifiedOwner(userId) &&
+          existing().ownerId == request.auth.uid;
+
+        // Pillar 1 (Master Gate) + Pillar 2 + Pillar 3 + Pillar 13
+        allow create: if isVerifiedOwner(userId) &&
+          isValidId(taskId) &&
+          isValidTask(incoming(), userId) &&
+          ('workspaceId' in incoming()) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          parentWorkspaceExists(userId);
+
+        // Action-based update gates wrapped by isValidTask()
+        allow update: if isVerifiedOwner(userId) &&
+          isValidId(taskId) &&
+          isValidTask(incoming(), userId) &&
+          existing().ownerId == request.auth.uid &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          parentWorkspaceExists(userId) &&
+          (
+            // Action: Edit task metadata & notes
+            incoming().diff(existing()).affectedKeys().hasOnly(['title', 'notes', 'priority', 'area', 'obeReason', 'updatedAt']) ||
+            // Action: Drag-and-drop or J/K rank reorder
+            incoming().diff(existing()).affectedKeys().hasOnly(['order', 'updatedAt']) ||
+            // Action: Cycle or set priority
+            incoming().diff(existing()).affectedKeys().hasOnly(['priority', 'updatedAt']) ||
+            // Action: Move between buffers (Active, Ideas, Backlog, Completed, OBE)
+            incoming().diff(existing()).affectedKeys().hasOnly(['bucket', 'order', 'completedAt', 'obeAt', 'obeReason', 'updatedAt']) ||
+            // Action: Move task to another workspace (or backfill workspaceId)
+            incoming().diff(existing()).affectedKeys().hasOnly(['workspaceId', 'order', 'updatedAt'])
+          );
+
+        allow delete: if isVerifiedOwner(userId) &&
+          isValidId(taskId) &&
+          existing().ownerId == request.auth.uid &&
+          parentWorkspaceExists(userId);
+      }
+    }
+  }
+}
