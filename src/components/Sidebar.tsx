@@ -12,10 +12,13 @@ import {
   LogOut,
   Plus,
   RotateCcw,
+  ShieldCheck,
   X,
 } from 'lucide-react';
 import { TaskBucket, TaskPriority, Workspace } from '../types/task';
 import { BUCKET_META, BUCKET_ORDER } from '../utils/taskReducer';
+import { BrandMark } from './BrandMark';
+import { PWAInstallButton } from './PWAInstallButton';
 
 export interface AccountSummary {
   mode: 'cloud' | 'local';
@@ -35,6 +38,7 @@ interface SidebarProps {
   dragOverBucket: TaskBucket | null;
   mobileOpen: boolean;
   account: AccountSummary;
+  isAdmin?: boolean;
   onCloseMobile: () => void;
   onSelectWorkspace: (workspaceId: string) => void;
   onOpenWorkspaceModal: () => void;
@@ -45,6 +49,7 @@ interface SidebarProps {
   onDropTaskOnBucket: (bucket: TaskBucket) => void;
   onDragOverBucket: (bucket: TaskBucket | null) => void;
   onOpenKeymap: () => void;
+  onOpenAccessManager?: () => void;
   onExportJson: () => void;
   onResetDemo: () => void;
   onSignInGoogle: () => void;
@@ -70,6 +75,7 @@ export function Sidebar({
   dragOverBucket,
   mobileOpen,
   account,
+  isAdmin = false,
   onCloseMobile,
   onSelectWorkspace,
   onOpenWorkspaceModal,
@@ -80,6 +86,7 @@ export function Sidebar({
   onDropTaskOnBucket,
   onDragOverBucket,
   onOpenKeymap,
+  onOpenAccessManager,
   onExportJson,
   onResetDemo,
   onSignInGoogle,
@@ -88,21 +95,8 @@ export function Sidebar({
   const sidebarContent = (
     <div className="flex h-full flex-col bg-[#0E1116] text-[#E6EAF0] select-none">
       {/* Brand header */}
-      <div className="flex h-14 items-center justify-between border-b border-[#1D222C] px-5">
-        <div className="flex items-center gap-2">
-          <span
-            aria-hidden="true"
-            className="font-mono text-sm font-semibold text-[#E5A93C]"
-          >
-            &gt;_
-          </span>
-          <span
-            data-testid="brand-wordmark"
-            className="font-mono text-[15px] font-semibold tracking-tight text-[#F1F4F8] whitespace-nowrap"
-          >
-            vit
-          </span>
-        </div>
+      <div className="flex h-14 items-center justify-between border-b border-[#1D222C] px-4">
+        <BrandMark />
         <button
           type="button"
           onClick={onCloseMobile}
@@ -389,6 +383,27 @@ export function Sidebar({
             </div>
           )}
         </div>
+
+        {account.mode === 'cloud' && isAdmin && onOpenAccessManager && (
+          <button
+            type="button"
+            data-testid="open-access-manager-btn"
+            title="Manage approved Gmail accounts (:access)"
+            onClick={() => {
+              onOpenAccessManager();
+              onCloseMobile();
+            }}
+            className="flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-xs text-[#9BA4B5] transition-colors hover:bg-[#161B23] hover:text-[#E5A93C] focus-visible:outline-2 focus-visible:outline-[#E5A93C]"
+          >
+            <span className="flex items-center gap-2 whitespace-nowrap">
+              <ShieldCheck className="h-3.5 w-3.5 text-[#E5A93C]" />
+              <span>Access allowlist</span>
+            </span>
+            <span className="font-mono text-[10.5px] text-[#7A8496]">Admin</span>
+          </button>
+        )}
+
+        <PWAInstallButton />
 
         <button
           type="button"

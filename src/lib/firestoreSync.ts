@@ -2,9 +2,11 @@ import { User } from 'firebase/auth';
 import {
   Timestamp,
   collection,
+  deleteDoc,
   doc,
   getDoc,
   getDocs,
+  limit,
   onSnapshot,
   query,
   serverTimestamp,
@@ -18,17 +20,43 @@ import { normalizeAllBucketOrders, normalizeWorkspaces } from '../utils/taskRedu
 import { OperationType, db, handleFirestoreError } from './firebase';
 
 // Synchronized verbatim with firebase-blueprint.json & firestore.rules
+export const ADMIN_EMAIL = 'davidvanheck@gmail.com';
+export const EMAIL_REGEX = /^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/;
+
 export const LIMITS = {
-  TITLE_MAX: 240,
+  TITLE_MAX: 500,
   NOTES_MAX: 4000,
   AREA_MAX: 32,
   OBE_REASON_MAX: 240,
   DISPLAY_NAME_MAX: 120,
   WORKSPACE_NAME_MAX: 40,
   ID_MAX: 128,
+  EMAIL_MAX: 254,
+  NOTE_MAX: 120,
 } as const;
 
+export interface AllowedEmailEntry {
+  email: string;
+  note: string;
+  addedBy: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 const VALID_BUCKETS = new Set<TaskBucket>(['active', 'ideas', 'backlog', 'completed', 'obe']);
+
+export function normalizeEmail(raw: string): string {
+  return raw.trim().toLowerCase().slice(0, LIMITS.EMAIL_MAX);
+}
+
+export function isValidEmail(raw: string): boolean {
+  const normalized = normalizeEmail(raw);
+  return normalized.length >= 5 && normalized.length <= LIMITS.EMAIL_MAX && EMAIL_REGEX.test(normalized);
+}
+
+export function isAdminEmail(email: string | null | undefined): boolean {
+  return Boolean(email && normalizeEmail(email) === ADMIN_EMAIL);
+}
 
 export function sanitizeArea(raw: string): string {
   const cleaned = raw
@@ -68,6 +96,98 @@ function timestampToIso(value: unknown): string {
   return new Date().toISOString();
 }
 
+export async function checkAccountAllowed(user: User): Promise<boolean> {
+  if (!user.emailVerified || !user.email) return false;
+  const normalized = normalizeEmail(user.email);
+  if (!isValidEmail(normalized)) return false;
+  if (isAdminEmail(normalized)) return true;
+
+  const entryPath = `allowedEmails/${normalized}`;
+  try {
+    const snap = await getDoc(doc(db, 'allowedEmails', normalized));
+    return snap.exists();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, entryPath);
+  }
+}
+
+export function subscribeAllowedEmails(
+  adminUid: string,
+  onEmails: (entries: AllowedEmailEntry[]) => void,
+  onError: (err: Error) => void
+): () => void {
+  const path = 'allowedEmails';
+  const q = query(
+    collection(db, 'allowedEmails'),
+    where('addedBy', '==', adminUid),
+    limit(200)
+  );
+
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const entries: AllowedEmailEntry[] = [];
+      snapshot.forEach((docSnap) => {
+        const d = docSnap.data();
+        entries.push({
+          email: typeof d.email === 'string' ? d.email : docSnap.id,
+          note: typeof d.note === 'string' ? d.note : '',
+          addedBy: typeof d.addedBy === 'string' ? d.addedBy : '',
+          createdAt: timestampToIso(d.createdAt),
+          updatedAt: timestampToIso(d.updatedAt),
+        });
+      });
+      entries.sort((a, b) => a.email.localeCompare(b.email));
+      onEmails(entries);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch (wrapped) {
+        onError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+      }
+    }
+  );
+}
+
+export async function addAllowedEmail(
+  adminUid: string,
+  rawEmail: string,
+  rawNote: string = ''
+): Promise<string> {
+  const email = normalizeEmail(rawEmail);
+  if (!isValidEmail(email)) {
+    throw new Error('Enter a valid email address.');
+  }
+  const note = sanitizeText(rawNote, LIMITS.NOTE_MAX);
+  const path = `allowedEmails/${email}`;
+  try {
+    await setDoc(doc(db, 'allowedEmails', email), {
+      email,
+      note,
+      addedBy: adminUid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return email;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function removeAllowedEmail(rawEmail: string): Promise<void> {
+  const email = normalizeEmail(rawEmail);
+  if (isAdminEmail(email)) {
+    throw new Error('Cannot remove the primary admin account.');
+  }
+  const path = `allowedEmails/${email}`;
+  try {
+    await deleteDoc(doc(db, 'allowedEmails', email));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
 function createStarterWorkspaces(): Array<{ id: string; name: string; order: number }> {
   return [
     { id: 'ws-work', name: 'Work', order: 0 },
@@ -91,8 +211,8 @@ function createStarterTasks(): Array<{
     {
       id: 'starter-active-1',
       workspaceId: 'ws-work',
-      title: 'Prioritize your top tasks with drag-and-drop or J / K',
-      notes: 'Use j/k to move the cursor, Shift+J/K to reorder priority rank, and Enter to edit notes here.',
+      title: 'Prioritize top tasks with drag-and-drop, J / K, or Shift+↑ / ↓',
+      notes: 'Press Enter or e to open the task modal, or press f to jump straight into a timed Focus session.',
       bucket: 'active',
       priority: 1,
       area: 'workflow',
@@ -111,7 +231,7 @@ function createStarterTasks(): Array<{
     {
       id: 'starter-idea-1',
       workspaceId: 'ws-work',
-      title: 'Investigate keyboard macros for recurring weekly review triage',
+      title: 'Investigate keyboard macros for recurring weekly review',
       notes: 'Rough spark — explore whether quick :sort priority plus moving stale items to Backlog or OBE saves time.',
       bucket: 'ideas',
       priority: 2,
@@ -233,12 +353,11 @@ export async function ensureUserWorkspace(user: User): Promise<void> {
     return;
   }
 
-  // Upgrade path for existing accounts created before multi-workspace support:
-  // ensure at least the default "Work" workspace document exists so legacy tasks map to it cleanly.
   try {
     const wsQuery = query(
       collection(db, 'users', user.uid, 'workspaces'),
-      where('ownerId', '==', user.uid)
+      where('ownerId', '==', user.uid),
+      limit(50)
     );
     const existingWs = await getDocs(wsQuery);
     if (existingWs.empty) {
@@ -262,7 +381,11 @@ export function subscribeUserWorkspaces(
   onError: (err: Error) => void
 ): () => void {
   const wsPath = `users/${uid}/workspaces`;
-  const q = query(collection(db, 'users', uid, 'workspaces'), where('ownerId', '==', uid));
+  const q = query(
+    collection(db, 'users', uid, 'workspaces'),
+    where('ownerId', '==', uid),
+    limit(100)
+  );
 
   return onSnapshot(
     q,
@@ -299,7 +422,11 @@ export function subscribeUserTasks(
   onError: (err: Error) => void
 ): () => void {
   const tasksPath = `users/${uid}/tasks`;
-  const q = query(collection(db, 'users', uid, 'tasks'), where('ownerId', '==', uid));
+  const q = query(
+    collection(db, 'users', uid, 'tasks'),
+    where('ownerId', '==', uid),
+    limit(1000)
+  );
 
   return onSnapshot(
     q,
@@ -378,9 +505,7 @@ export async function syncWorkspacesDiff(
       continue;
     }
 
-    const nameChanged = prev.name !== next.name;
-    const orderChanged = prev.order !== next.order;
-    if (!nameChanged && !orderChanged) continue;
+    if (prev.name === next.name && prev.order === next.order) continue;
 
     batch.update(ref, {
       name: sanitizeWorkspaceName(next.name),
@@ -411,7 +536,6 @@ export async function syncTasksDiff(
   const batch = writeBatch(db);
   let opCount = 0;
 
-  // Deletions
   for (const [id] of prevById) {
     if (!nextById.has(id)) {
       batch.delete(doc(db, 'users', uid, 'tasks', sanitizeTaskId(id)));
@@ -419,7 +543,6 @@ export async function syncTasksDiff(
     }
   }
 
-  // Creations and Action-Scoped Updates
   for (const next of nextTasks) {
     const safeId = sanitizeTaskId(next.id);
     const ref = doc(db, 'users', uid, 'tasks', safeId);
@@ -468,7 +591,6 @@ export async function syncTasksDiff(
         order: Math.max(0, next.order),
         updatedAt: serverTimestamp(),
       });
-      opCount += 1;
     } else if (bucketChanged) {
       batch.update(ref, {
         bucket: next.bucket,
@@ -481,7 +603,6 @@ export async function syncTasksDiff(
             : null,
         updatedAt: serverTimestamp(),
       });
-      opCount += 1;
     } else if (detailChanged) {
       batch.update(ref, {
         title: sanitizeText(next.title, LIMITS.TITLE_MAX) || 'Untitled task',
@@ -494,20 +615,18 @@ export async function syncTasksDiff(
             : null,
         updatedAt: serverTimestamp(),
       });
-      opCount += 1;
     } else if (priorityChanged) {
       batch.update(ref, {
         priority: next.priority,
         updatedAt: serverTimestamp(),
       });
-      opCount += 1;
     } else if (orderChanged) {
       batch.update(ref, {
         order: Math.max(0, next.order),
         updatedAt: serverTimestamp(),
       });
-      opCount += 1;
     }
+    opCount += 1;
   }
 
   if (opCount === 0) return;

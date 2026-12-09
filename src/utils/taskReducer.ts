@@ -27,7 +27,7 @@ export const BUCKET_META: Record<
     label: 'Active Queue',
     shortLabel: 'Active',
     bufferKey: '1',
-    description: 'Prioritized execution queue. Drag rows or use J / K to rank.',
+    description: 'Prioritized execution queue. Drag rows or use J / K or Shift+↑/↓ to rank.',
   },
   ideas: {
     label: 'Ideas & Research',
@@ -263,8 +263,16 @@ export function parseQuickAddInput(
     text = text.replace(areaMatch[0], ' ');
   }
 
+  const normalizedTitle = text
+    .replace(/\r\n?/g, '\n')
+    .split('\n')
+    .map((line) => line.replace(/[ \t]+/g, ' ').trim())
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+
   return {
-    title: text.replace(/\s+/g, ' ').trim(),
+    title: normalizedTitle,
     priority,
     area,
   };
@@ -527,7 +535,7 @@ export function addTask(
   }
 ): WorkspaceState {
   const parsed = parseQuickAddInput(input.rawTitle, input.priority ?? 2);
-  const clampedTitle = parsed.title.slice(0, 240).trim();
+  const clampedTitle = parsed.title.slice(0, 500).trim();
   if (!clampedTitle) {
     return { ...state, lastMessage: 'Task title cannot be empty' };
   }
@@ -576,7 +584,7 @@ export function updateTask(
   if (!existing) return state;
 
   const nextTitle =
-    patch.title !== undefined ? patch.title.trim().slice(0, 240) : existing.title;
+    patch.title !== undefined ? patch.title.trim().slice(0, 500) : existing.title;
   if (!nextTitle) {
     return { ...state, lastMessage: 'Task title cannot be empty' };
   }
@@ -1119,6 +1127,12 @@ export function parseVimCommand(rawInput: string): ParsedVimCommand {
     case 'clear-obe':
     case 'purge-obe':
       return { type: 'clear-obe' };
+    case 'focus':
+    case 'timer':
+      return { type: 'focus' };
+    case 'access':
+    case 'allowlist':
+      return { type: 'access' };
     case 'help':
     case 'h':
     case '?':

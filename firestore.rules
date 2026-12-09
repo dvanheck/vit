@@ -12,15 +12,40 @@ service cloud.firestore {
     }
 
     function isVerifiedUser() {
-      return isSignedIn() && request.auth.token.email_verified == true;
+      return isSignedIn() &&
+        request.auth.token.email_verified == true &&
+        request.auth.token.email is string &&
+        request.auth.token.email.size() >= 5 &&
+        request.auth.token.email.size() <= 254;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() &&
+        request.auth.token.email.lower() == 'davidvanheck@gmail.com';
     }
 
     function isValidId(id) {
-      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+      return id is string &&
+        id.size() >= 1 &&
+        id.size() <= 128 &&
+        id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidEmailKey(emailKey) {
+      return emailKey is string &&
+        emailKey.size() >= 5 &&
+        emailKey.size() <= 254 &&
+        emailKey.matches('^[a-z0-9._%+\\-]+@[a-z0-9.\\-]+\\.[a-z]{2,}$');
     }
 
     function isVerifiedOwner(userId) {
       return isVerifiedUser() && isValidId(userId) && request.auth.uid == userId;
+    }
+
+    function isAllowedAccount() {
+      return isAdmin() ||
+        (isVerifiedUser() &&
+          exists(/databases/$(database)/documents/allowedEmails/$(request.auth.token.email.lower())));
     }
 
     function incoming() {
@@ -34,6 +59,22 @@ service cloud.firestore {
     function parentWorkspaceExists(userId) {
       return exists(/databases/$(database)/documents/users/$(userId)) &&
         get(/databases/$(database)/documents/users/$(userId)).data.ownerId == request.auth.uid;
+    }
+
+    // Pillar 2: Validation blueprint for AllowedEmail (synchronized with firebase-blueprint.json)
+    function isValidAllowedEmail(data, emailKey) {
+      return data.keys().hasAll(['email', 'note', 'addedBy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['email', 'note', 'addedBy', 'createdAt', 'updatedAt']) &&
+        isValidEmailKey(emailKey) &&
+        data.email is string &&
+        data.email == emailKey &&
+        data.note is string &&
+        data.note.size() <= 120 &&
+        data.addedBy is string &&
+        isValidId(data.addedBy) &&
+        data.addedBy == request.auth.uid &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
     }
 
     // Pillar 2: Validation blueprint for UserWorkspace root document
@@ -104,7 +145,7 @@ service cloud.firestore {
         (!('workspaceId' in data) || isValidId(data.workspaceId)) &&
         data.title is string &&
         data.title.size() >= 1 &&
-        data.title.size() <= 240 &&
+        data.title.size() <= 500 &&
         data.notes is string &&
         data.notes.size() <= 4000 &&
         data.bucket is string &&
@@ -125,15 +166,46 @@ service cloud.firestore {
         (!('obeReason' in data) || data.obeReason == null || (data.obeReason is string && data.obeReason.size() <= 240));
     }
 
-    // Collection: /users/{userId} (strictly private per-user root)
+    // Collection: /allowedEmails/{emailKey} (PII-isolated admin allowlist)
+    match /allowedEmails/{emailKey} {
+      allow get: if isVerifiedUser() &&
+        isValidEmailKey(emailKey) &&
+        (isAdmin() || request.auth.token.email.lower() == emailKey);
+
+      allow list: if isAdmin() && existing().addedBy == request.auth.uid;
+
+      allow create: if isAdmin() &&
+        isValidEmailKey(emailKey) &&
+        isValidAllowedEmail(incoming(), emailKey) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isAdmin() &&
+        isValidEmailKey(emailKey) &&
+        isValidAllowedEmail(incoming(), emailKey) &&
+        incoming().email == existing().email &&
+        incoming().addedBy == existing().addedBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['note', 'updatedAt']);
+
+      allow delete: if isAdmin() &&
+        isValidEmailKey(emailKey) &&
+        emailKey != 'davidvanheck@gmail.com';
+    }
+
+    // Collection: /users/{userId} (strictly private per-user root, allowlist-gated)
     match /users/{userId} {
-      allow get: if isVerifiedOwner(userId) && (resource == null || existing().ownerId == request.auth.uid);
+      allow get: if isVerifiedOwner(userId) &&
+        isAllowedAccount() &&
+        (resource == null || existing().ownerId == request.auth.uid);
       allow list: if false;
 
       allow create: if isVerifiedOwner(userId) &&
         isValidUserWorkspace(incoming(), userId) &&
         incoming().createdAt == request.time &&
-        incoming().updatedAt == request.time;
+        incoming().updatedAt == request.time &&
+        isAllowedAccount();
 
       allow update: if isVerifiedOwner(userId) &&
         isValidUserWorkspace(incoming(), userId) &&
@@ -141,28 +213,34 @@ service cloud.firestore {
         incoming().ownerId == existing().ownerId &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
+        isAllowedAccount() &&
         (
           incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt']) ||
           incoming().diff(existing()).affectedKeys().hasOnly(['seeded', 'updatedAt']) ||
           incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'seeded', 'updatedAt'])
         );
 
-      allow delete: if isVerifiedOwner(userId) && existing().ownerId == request.auth.uid;
+      allow delete: if isVerifiedOwner(userId) &&
+        existing().ownerId == request.auth.uid &&
+        isAllowedAccount();
 
       // Subcollection: /users/{userId}/workspaces/{workspaceId}
       match /workspaces/{workspaceId} {
         allow get: if isVerifiedOwner(userId) &&
           isValidId(workspaceId) &&
+          isAllowedAccount() &&
           (resource == null || existing().ownerId == request.auth.uid);
 
         allow list: if isVerifiedOwner(userId) &&
-          existing().ownerId == request.auth.uid;
+          existing().ownerId == request.auth.uid &&
+          isAllowedAccount();
 
         allow create: if isVerifiedOwner(userId) &&
           isValidId(workspaceId) &&
           isValidWorkspace(incoming(), userId) &&
           incoming().createdAt == request.time &&
           incoming().updatedAt == request.time &&
+          isAllowedAccount() &&
           parentWorkspaceExists(userId);
 
         allow update: if isVerifiedOwner(userId) &&
@@ -172,6 +250,7 @@ service cloud.firestore {
           incoming().ownerId == existing().ownerId &&
           incoming().createdAt == existing().createdAt &&
           incoming().updatedAt == request.time &&
+          isAllowedAccount() &&
           parentWorkspaceExists(userId) &&
           (
             incoming().diff(existing()).affectedKeys().hasOnly(['name', 'updatedAt']) ||
@@ -182,6 +261,7 @@ service cloud.firestore {
         allow delete: if isVerifiedOwner(userId) &&
           isValidId(workspaceId) &&
           existing().ownerId == request.auth.uid &&
+          isAllowedAccount() &&
           parentWorkspaceExists(userId);
       }
 
@@ -189,22 +269,22 @@ service cloud.firestore {
       match /tasks/{taskId} {
         allow get: if isVerifiedOwner(userId) &&
           isValidId(taskId) &&
+          isAllowedAccount() &&
           (resource == null || existing().ownerId == request.auth.uid);
 
-        // Pillar 8: Secure list query without get()/exists() cost explosion
         allow list: if isVerifiedOwner(userId) &&
-          existing().ownerId == request.auth.uid;
+          existing().ownerId == request.auth.uid &&
+          isAllowedAccount();
 
-        // Pillar 1 (Master Gate) + Pillar 2 + Pillar 3 + Pillar 13
         allow create: if isVerifiedOwner(userId) &&
           isValidId(taskId) &&
           isValidTask(incoming(), userId) &&
           ('workspaceId' in incoming()) &&
           incoming().createdAt == request.time &&
           incoming().updatedAt == request.time &&
+          isAllowedAccount() &&
           parentWorkspaceExists(userId);
 
-        // Action-based update gates wrapped by isValidTask()
         allow update: if isVerifiedOwner(userId) &&
           isValidId(taskId) &&
           isValidTask(incoming(), userId) &&
@@ -212,11 +292,12 @@ service cloud.firestore {
           incoming().ownerId == existing().ownerId &&
           incoming().createdAt == existing().createdAt &&
           incoming().updatedAt == request.time &&
+          isAllowedAccount() &&
           parentWorkspaceExists(userId) &&
           (
             // Action: Edit task metadata & notes
             incoming().diff(existing()).affectedKeys().hasOnly(['title', 'notes', 'priority', 'area', 'obeReason', 'updatedAt']) ||
-            // Action: Drag-and-drop or J/K rank reorder
+            // Action: Drag-and-drop or J/K / Shift+Arrow rank reorder
             incoming().diff(existing()).affectedKeys().hasOnly(['order', 'updatedAt']) ||
             // Action: Cycle or set priority
             incoming().diff(existing()).affectedKeys().hasOnly(['priority', 'updatedAt']) ||
@@ -229,6 +310,7 @@ service cloud.firestore {
         allow delete: if isVerifiedOwner(userId) &&
           isValidId(taskId) &&
           existing().ownerId == request.auth.uid &&
+          isAllowedAccount() &&
           parentWorkspaceExists(userId);
       }
     }

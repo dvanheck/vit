@@ -1,60 +1,44 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { User, onAuthStateChanged, signInWithPopup, signOut } from 'firebase/auth';
 import {
   ArrowDownUp,
   ChevronDown,
   FolderKanban,
   Lightbulb,
   Menu,
-  PanelRight,
+  Pencil,
+  Play,
   Plus,
   Search,
   Trash2,
   X,
 } from 'lucide-react';
+import { AccessManagerModal } from './components/AccessManagerModal';
 import { CommandBar } from './components/CommandBar';
+import { FocusBar, FocusModal } from './components/FocusMode';
 import { KeymapModal } from './components/KeymapModal';
 import { ObePromptModal } from './components/ObePromptModal';
+import { OfflineIndicator } from './components/PWAInstallButton';
 import { QuickAddBar } from './components/QuickAddBar';
-import { AccountSummary, Sidebar } from './components/Sidebar';
+import { Sidebar } from './components/Sidebar';
 import { SignInScreen } from './components/SignInScreen';
-import { TaskInspector } from './components/TaskInspector';
+import { TaskModal } from './components/TaskModal';
 import { TaskRow } from './components/TaskRow';
 import { WorkspaceModal } from './components/WorkspaceModal';
-import { DEFAULT_WORKSPACE_ID, SEED_TASKS, SEED_WORKSPACES } from './data/seedTasks';
-import { auth, googleProvider } from './lib/firebase';
-import {
-  ensureUserWorkspace,
-  subscribeUserTasks,
-  subscribeUserWorkspaces,
-  syncTasksDiff,
-  syncWorkspacesDiff,
-} from './lib/firestoreSync';
-import { TaskBucket, VimMode, WorkspaceState } from './types/task';
-import {
-  exportTasksJson,
-  loadStoredActiveWorkspaceId,
-  loadStoredTasks,
-  loadStoredWorkspaces,
-  saveStoredActiveWorkspaceId,
-  saveStoredTasks,
-  saveStoredWorkspaces,
-} from './utils/storage';
+import { useFocusTimer } from './hooks/useFocusTimer';
+import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts';
+import { useWorkspaceSync } from './hooks/useWorkspaceSync';
+import { TaskBucket, VimMode } from './types/task';
+import { exportTasksJson } from './utils/storage';
 import {
   BUCKET_META,
-  BUCKET_ORDER,
   addTask,
   clearObeTasks,
-  createInitialState,
   createWorkspace,
-  cycleTaskPriority,
-  cycleWorkspace,
   deleteTask,
   deleteWorkspace,
   getBucketCounts,
   getVisibleTasks,
   getWorkspaceTaskCounts,
-  moveSelection,
   moveTaskToBucket,
   moveTaskToWorkspace,
   parseVimCommand,
@@ -72,48 +56,40 @@ import {
   updateTask,
 } from './utils/taskReducer';
 
-function shouldAutostartLocal(): boolean {
-  if (typeof window === 'undefined') return false;
-  const params = new URLSearchParams(window.location.search);
-  return params.get('autostart') === '1';
-}
-
-function loadLocalInitialState(): WorkspaceState {
-  const workspaces = loadStoredWorkspaces();
-  const activeWsId = loadStoredActiveWorkspaceId(workspaces);
-  const tasks = loadStoredTasks(workspaces[0]?.id ?? DEFAULT_WORKSPACE_ID);
-  return createInitialState(tasks, workspaces, activeWsId);
-}
-
 export default function App() {
-  // Authentication & storage mode state
-  const [authReady, setAuthReady] = useState(false);
-  const [user, setUser] = useState<User | null>(null);
-  const [authBusy, setAuthBusy] = useState(false);
-  const [authError, setAuthError] = useState<string | null>(null);
-  const [localSandboxMode, setLocalSandboxMode] = useState<boolean>(() => shouldAutostartLocal());
-  const [cloudLoading, setCloudLoading] = useState(false);
-  const [cloudSyncing, setCloudSyncing] = useState(false);
-  const [fatalError, setFatalError] = useState<Error | null>(null);
+  const {
+    authReady,
+    user,
+    authBusy,
+    authError,
+    accessStatus,
+    isAdmin,
+    showWorkspace,
+    cloudLoading,
+    fatalError,
+    allowedEmails,
+    accountSummary,
+    workspace,
+    setWorkspace,
+    applyWorkspaceMutation,
+    handleSignInGoogle,
+    handleSignOut,
+    enterLocalSandbox,
+    handleResetDemo,
+    handleAddAllowedEmail,
+    handleRemoveAllowedEmail,
+  } = useWorkspaceSync();
 
-  const [workspace, setWorkspace] = useState<WorkspaceState>(() => loadLocalInitialState());
+  const focusTimer = useFocusTimer();
 
-  // Responsive desktop breakpoint for docked inspector
-  const [isWideDesktop, setIsWideDesktop] = useState<boolean>(() =>
-    typeof window !== 'undefined' ? window.matchMedia('(min-width: 1280px)').matches : true
-  );
-
-  // UI interaction states
+  // Modal & UI interaction states
   const [quickAddOpen, setQuickAddOpen] = useState(false);
   const [quickAddPosition, setQuickAddPosition] = useState<'top' | 'bottom'>('bottom');
   const [captureIdeaMode, setCaptureIdeaMode] = useState(false);
-  const [inspectorOpen, setInspectorOpen] = useState<boolean>(() =>
-    typeof window !== 'undefined' ? window.matchMedia('(min-width: 1280px)').matches : true
-  );
-  const [inspectorFocusTrigger, setInspectorFocusTrigger] = useState(0);
-  const [inspectorEditing, setInspectorEditing] = useState(false);
+  const [taskModalOpen, setTaskModalOpen] = useState(false);
   const [obeTargetId, setObeTargetId] = useState<string | null>(null);
   const [workspaceModalOpen, setWorkspaceModalOpen] = useState(false);
+  const [accessModalOpen, setAccessModalOpen] = useState(false);
   const [keymapOpen, setKeymapOpen] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [relativeNumbers, setRelativeNumbers] = useState(false);
@@ -122,8 +98,6 @@ export default function App() {
   const [searchFocused, setSearchFocused] = useState(false);
   const [commandMode, setCommandMode] = useState(false);
   const [commandText, setCommandText] = useState('');
-  const [pendingChord, setPendingChord] = useState<'' | 'g' | 'd'>('');
-  const chordTimeoutRef = useRef<number | null>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
 
   // Drag-and-drop state
@@ -139,193 +113,6 @@ export default function App() {
   if (fatalError) {
     throw fatalError;
   }
-
-  useEffect(() => {
-    const mq = window.matchMedia('(min-width: 1280px)');
-    const handleChange = (event: MediaQueryListEvent) => {
-      setIsWideDesktop(event.matches);
-      if (!event.matches) {
-        setInspectorOpen(false);
-      }
-    };
-    mq.addEventListener('change', handleChange);
-    return () => mq.removeEventListener('change', handleChange);
-  }, []);
-
-  // Firebase Auth listener
-  useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, (firebaseUser) => {
-      setUser(firebaseUser);
-      setAuthReady(true);
-      setAuthBusy(false);
-      if (firebaseUser) {
-        setLocalSandboxMode(false);
-        setAuthError(null);
-      }
-    });
-    return () => unsubscribe();
-  }, []);
-
-  // Firestore real-time subscriptions (ONLY when auth is ready and user is signed in)
-  useEffect(() => {
-    if (!authReady || !user) {
-      setCloudLoading(false);
-      return;
-    }
-
-    let cancelled = false;
-    let unsubscribeWorkspaces: (() => void) | null = null;
-    let unsubscribeTasks: (() => void) | null = null;
-    setCloudLoading(true);
-
-    ensureUserWorkspace(user)
-      .then(() => {
-        if (cancelled) return;
-
-        unsubscribeWorkspaces = subscribeUserWorkspaces(
-          user.uid,
-          (remoteWorkspaces) => {
-            if (cancelled) return;
-            setWorkspace((prev) => {
-              const activeValid = remoteWorkspaces.some((w) => w.id === prev.activeWorkspaceId);
-              const nextActiveId = activeValid
-                ? prev.activeWorkspaceId
-                : remoteWorkspaces[0].id;
-              const visible = getVisibleTasks(
-                prev.tasks,
-                prev.activeBucket,
-                prev.priorityFilter,
-                prev.searchQuery,
-                nextActiveId
-              );
-              const stillExists = visible.some((t) => t.id === prev.selectedTaskId);
-              return {
-                ...prev,
-                workspaces: remoteWorkspaces,
-                activeWorkspaceId: nextActiveId,
-                selectedTaskId: stillExists ? prev.selectedTaskId : (visible[0]?.id ?? null),
-              };
-            });
-          },
-          (err) => {
-            if (!cancelled) {
-              setCloudLoading(false);
-              setFatalError(err);
-            }
-          }
-        );
-
-        unsubscribeTasks = subscribeUserTasks(
-          user.uid,
-          DEFAULT_WORKSPACE_ID,
-          (remoteTasks) => {
-            if (cancelled) return;
-            setCloudLoading(false);
-            setWorkspace((prev) => {
-              const bucketVisible = getVisibleTasks(
-                remoteTasks,
-                prev.activeBucket,
-                prev.priorityFilter,
-                prev.searchQuery,
-                prev.activeWorkspaceId
-              );
-              const stillExists = bucketVisible.some((t) => t.id === prev.selectedTaskId);
-              return {
-                ...prev,
-                tasks: remoteTasks,
-                selectedTaskId: stillExists
-                  ? prev.selectedTaskId
-                  : (bucketVisible[0]?.id ?? null),
-              };
-            });
-          },
-          (err) => {
-            if (!cancelled) {
-              setCloudLoading(false);
-              setFatalError(err);
-            }
-          }
-        );
-      })
-      .catch((err) => {
-        if (!cancelled) {
-          setCloudLoading(false);
-          setFatalError(err instanceof Error ? err : new Error(String(err)));
-        }
-      });
-
-    return () => {
-      cancelled = true;
-      if (unsubscribeWorkspaces) unsubscribeWorkspaces();
-      if (unsubscribeTasks) unsubscribeTasks();
-    };
-  }, [authReady, user]);
-
-  // Persist workspaces and tasks to localStorage ONLY in local sandbox mode
-  useEffect(() => {
-    if (!user && localSandboxMode) {
-      saveStoredWorkspaces(workspace.workspaces);
-      saveStoredActiveWorkspaceId(workspace.activeWorkspaceId);
-      saveStoredTasks(workspace.tasks);
-    }
-  }, [workspace.workspaces, workspace.activeWorkspaceId, workspace.tasks, user, localSandboxMode]);
-
-  // Unified mutation helper: updates local React state optimistically and syncs diffs to Firestore when signed in
-  const applyWorkspaceMutation = useCallback(
-    (updater: (prev: WorkspaceState) => WorkspaceState) => {
-      setWorkspace((prev) => {
-        const next = updater(prev);
-        if (user) {
-          const ops: Promise<void>[] = [];
-          if (next.workspaces !== prev.workspaces) {
-            ops.push(syncWorkspacesDiff(user.uid, prev.workspaces, next.workspaces));
-          }
-          if (next.tasks !== prev.tasks) {
-            ops.push(syncTasksDiff(user.uid, prev.tasks, next.tasks));
-          }
-          if (ops.length > 0) {
-            setCloudSyncing(true);
-            void Promise.all(ops)
-              .catch((err) => {
-                setFatalError(err instanceof Error ? err : new Error(String(err)));
-              })
-              .finally(() => {
-                setCloudSyncing(false);
-              });
-          }
-        }
-        return next;
-      });
-    },
-    [user]
-  );
-
-  const handleSignInGoogle = useCallback(async () => {
-    setAuthBusy(true);
-    setAuthError(null);
-    try {
-      await signInWithPopup(auth, googleProvider);
-    } catch (err) {
-      const code = (err as { code?: string })?.code ?? '';
-      if (code !== 'auth/popup-closed-by-user' && code !== 'auth/cancelled-popup-request') {
-        setAuthError(
-          err instanceof Error ? err.message : 'Unable to complete Google sign-in.'
-        );
-      }
-      setAuthBusy(false);
-    }
-  }, []);
-
-  const handleSignOut = useCallback(async () => {
-    try {
-      await signOut(auth);
-      setLocalSandboxMode(false);
-      // Clear any cloud tasks from memory immediately upon sign-out
-      setWorkspace(loadLocalInitialState());
-    } catch (err) {
-      setAuthError(err instanceof Error ? err.message : 'Failed to sign out.');
-    }
-  }, []);
 
   // Derived data scoped to active workspace
   const activeWorkspace = useMemo(
@@ -368,6 +155,18 @@ export default function App() {
     [workspace.tasks, workspace.selectedTaskId]
   );
 
+  const focusedTask = useMemo(
+    () => (focusTimer.taskId ? workspace.tasks.find((t) => t.id === focusTimer.taskId) ?? null : null),
+    [workspace.tasks, focusTimer.taskId]
+  );
+
+  // End Focus session cleanly if the focused task is removed
+  useEffect(() => {
+    if (focusTimer.taskId && !focusedTask) {
+      focusTimer.endSession();
+    }
+  }, [focusTimer, focusedTask]);
+
   const selectedVisibleIndex = useMemo(
     () => visibleTasks.findIndex((t) => t.id === workspace.selectedTaskId),
     [visibleTasks, workspace.selectedTaskId]
@@ -381,33 +180,21 @@ export default function App() {
   const canReorder =
     workspace.priorityFilter === 'all' && workspace.searchQuery.trim() === '';
 
+  const anyModalOpen =
+    taskModalOpen ||
+    focusTimer.view === 'modal' ||
+    keymapOpen ||
+    Boolean(obeTargetId) ||
+    workspaceModalOpen ||
+    accessModalOpen;
+
   const currentMode: VimMode = commandMode
     ? 'COMMAND'
     : searchFocused
       ? 'SEARCH'
-      : quickAddOpen || inspectorEditing || Boolean(obeTargetId) || workspaceModalOpen
+      : quickAddOpen || anyModalOpen
         ? 'INSERT'
         : 'NORMAL';
-
-  const clearPendingChord = useCallback(() => {
-    if (chordTimeoutRef.current !== null) {
-      window.clearTimeout(chordTimeoutRef.current);
-      chordTimeoutRef.current = null;
-    }
-    setPendingChord('');
-  }, []);
-
-  const armChord = useCallback(
-    (chord: 'g' | 'd') => {
-      clearPendingChord();
-      setPendingChord(chord);
-      chordTimeoutRef.current = window.setTimeout(() => {
-        setPendingChord('');
-        chordTimeoutRef.current = null;
-      }, 900);
-    },
-    [clearPendingChord]
-  );
 
   const openQuickAdd = useCallback((position: 'top' | 'bottom', asIdea = false) => {
     setCommandMode(false);
@@ -415,6 +202,24 @@ export default function App() {
     setQuickAddPosition(asIdea ? 'top' : position);
     setQuickAddOpen(true);
   }, []);
+
+  const handleOpenTaskModal = useCallback(
+    (taskId?: string) => {
+      if (taskId) {
+        setWorkspace((prev) => ({ ...prev, selectedTaskId: taskId }));
+      }
+      setTaskModalOpen(true);
+    },
+    [setWorkspace]
+  );
+
+  const handleStartFocus = useCallback(
+    (taskId: string) => {
+      setWorkspace((prev) => ({ ...prev, selectedTaskId: taskId }));
+      focusTimer.startFocusForTask(taskId);
+    },
+    [focusTimer, setWorkspace]
+  );
 
   const handleExecuteCommand = useCallback(
     (raw: string) => {
@@ -424,6 +229,25 @@ export default function App() {
 
       if (parsed.type === 'help') {
         setKeymapOpen(true);
+        return;
+      }
+      if (parsed.type === 'focus') {
+        if (workspace.selectedTaskId) {
+          focusTimer.startFocusForTask(workspace.selectedTaskId);
+        } else {
+          setWorkspace((prev) => ({ ...prev, lastMessage: 'Select a task first to start Focus Mode' }));
+        }
+        return;
+      }
+      if (parsed.type === 'access') {
+        if (isAdmin && accountSummary.mode === 'cloud') {
+          setAccessModalOpen(true);
+        } else {
+          setWorkspace((prev) => ({
+            ...prev,
+            lastMessage: 'Allowlist manager is available only for the signed-in admin account',
+          }));
+        }
         return;
       }
 
@@ -507,304 +331,63 @@ export default function App() {
         }
       });
     },
-    [applyWorkspaceMutation]
+    [
+      accountSummary.mode,
+      applyWorkspaceMutation,
+      focusTimer,
+      isAdmin,
+      setWorkspace,
+      workspace.selectedTaskId,
+    ]
   );
 
-  const showWorkspace = Boolean(user) || localSandboxMode;
-
   // Global Vim keyboard engine
-  useEffect(() => {
-    if (!showWorkspace) return;
-
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (keymapOpen || obeTargetId || workspaceModalOpen) return;
-
-      const target = event.target as HTMLElement | null;
-      const isTextInput =
-        target instanceof HTMLInputElement ||
-        target instanceof HTMLTextAreaElement ||
-        target instanceof HTMLSelectElement ||
-        target?.isContentEditable;
-
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'r' && !isTextInput) {
-        event.preventDefault();
-        applyWorkspaceMutation((prev) => redoState(prev));
-        return;
-      }
-
-      if (isTextInput || commandMode || quickAddOpen) {
-        return;
-      }
-
-      if (event.metaKey || event.ctrlKey) {
-        return;
-      }
-
-      const key = event.key;
-
-      // Multi-key chords: gg (top), gt (next workspace), gT (prev workspace), dd (delete)
-      if (pendingChord === 'g') {
-        clearPendingChord();
-        if (key === 'g') {
-          event.preventDefault();
-          setWorkspace((prev) => moveSelection(prev, 'top'));
-          return;
-        }
-        if (key === 't') {
-          event.preventDefault();
-          setWorkspace((prev) => cycleWorkspace(prev, 'next'));
-          return;
-        }
-        if (key === 'T') {
-          event.preventDefault();
-          setWorkspace((prev) => cycleWorkspace(prev, 'prev'));
-          return;
-        }
-      }
-
-      if (pendingChord === 'd') {
-        clearPendingChord();
-        if (key === 'd') {
-          event.preventDefault();
-          applyWorkspaceMutation((prev) =>
-            prev.selectedTaskId ? deleteTask(prev, prev.selectedTaskId) : prev
-          );
-          return;
-        }
-      }
-
-      if ((event.shiftKey || event.altKey) && (key === 'ArrowUp' || key === 'ArrowDown')) {
-        event.preventDefault();
-        applyWorkspaceMutation((prev) => {
-          if (!prev.selectedTaskId) return prev;
-          if (prev.priorityFilter !== 'all' || prev.searchQuery.trim() !== '') {
-            return { ...prev, lastMessage: 'Clear filters to reorder queue rank' };
-          }
-          return reorderTaskByStep(
-            prev,
-            prev.selectedTaskId,
-            key === 'ArrowUp' ? 'up' : 'down'
-          );
-        });
-        return;
-      }
-
-      switch (key) {
-        case 'w':
-          event.preventDefault();
-          setWorkspaceModalOpen(true);
-          break;
-        case '{':
-          event.preventDefault();
-          setWorkspace((prev) => cycleWorkspace(prev, 'prev'));
-          break;
-        case '}':
-          event.preventDefault();
-          setWorkspace((prev) => cycleWorkspace(prev, 'next'));
-          break;
-        case 'j':
-        case 'ArrowDown':
-          event.preventDefault();
-          setWorkspace((prev) => moveSelection(prev, 'down'));
-          break;
-        case 'k':
-        case 'ArrowUp':
-          event.preventDefault();
-          setWorkspace((prev) => moveSelection(prev, 'up'));
-          break;
-        case 'J':
-          event.preventDefault();
-          applyWorkspaceMutation((prev) => {
-            if (!prev.selectedTaskId) return prev;
-            if (prev.priorityFilter !== 'all' || prev.searchQuery.trim() !== '') {
-              return { ...prev, lastMessage: 'Clear filters to reorder queue rank' };
-            }
-            return reorderTaskByStep(prev, prev.selectedTaskId, 'down');
-          });
-          break;
-        case 'K':
-          event.preventDefault();
-          applyWorkspaceMutation((prev) => {
-            if (!prev.selectedTaskId) return prev;
-            if (prev.priorityFilter !== 'all' || prev.searchQuery.trim() !== '') {
-              return { ...prev, lastMessage: 'Clear filters to reorder queue rank' };
-            }
-            return reorderTaskByStep(prev, prev.selectedTaskId, 'up');
-          });
-          break;
-        case 'g':
-          event.preventDefault();
-          armChord('g');
-          break;
-        case 'G':
-          event.preventDefault();
-          setWorkspace((prev) => moveSelection(prev, 'bottom'));
-          break;
-        case 'd':
-          event.preventDefault();
-          armChord('d');
-          break;
-        case '1':
-          event.preventDefault();
-          setWorkspace((prev) => switchBucket(prev, 'active'));
-          break;
-        case '2':
-          event.preventDefault();
-          setWorkspace((prev) => switchBucket(prev, 'ideas'));
-          break;
-        case '3':
-          event.preventDefault();
-          setWorkspace((prev) => switchBucket(prev, 'backlog'));
-          break;
-        case '4':
-          event.preventDefault();
-          setWorkspace((prev) => switchBucket(prev, 'completed'));
-          break;
-        case '5':
-          event.preventDefault();
-          setWorkspace((prev) => switchBucket(prev, 'obe'));
-          break;
-        case 'h':
-        case '[': {
-          event.preventDefault();
-          setWorkspace((prev) => {
-            const idx = BUCKET_ORDER.indexOf(prev.activeBucket);
-            const nextBucket =
-              BUCKET_ORDER[(idx - 1 + BUCKET_ORDER.length) % BUCKET_ORDER.length];
-            return switchBucket(prev, nextBucket);
-          });
-          break;
-        }
-        case 'l':
-        case ']': {
-          event.preventDefault();
-          setWorkspace((prev) => {
-            const idx = BUCKET_ORDER.indexOf(prev.activeBucket);
-            const nextBucket = BUCKET_ORDER[(idx + 1) % BUCKET_ORDER.length];
-            return switchBucket(prev, nextBucket);
-          });
-          break;
-        }
-        case 'o':
-          event.preventDefault();
-          openQuickAdd('bottom', false);
-          break;
-        case 'O':
-          event.preventDefault();
-          openQuickAdd('top', false);
-          break;
-        case 'I':
-          event.preventDefault();
-          openQuickAdd('top', true);
-          break;
-        case 'b':
-          event.preventDefault();
-          applyWorkspaceMutation((prev) =>
-            prev.selectedTaskId
-              ? moveTaskToBucket(prev, prev.selectedTaskId, 'backlog')
-              : prev
-          );
-          break;
-        case 'a':
-          event.preventDefault();
-          applyWorkspaceMutation((prev) =>
-            prev.selectedTaskId
-              ? moveTaskToBucket(prev, prev.selectedTaskId, 'active')
-              : prev
-          );
-          break;
-        case 'c':
-        case ' ':
-          event.preventDefault();
-          applyWorkspaceMutation((prev) =>
-            prev.selectedTaskId ? toggleTaskComplete(prev, prev.selectedTaskId) : prev
-          );
-          break;
-        case 'x':
-          event.preventDefault();
-          if (workspace.selectedTaskId) {
-            setObeTargetId(workspace.selectedTaskId);
-          }
-          break;
-        case 'p':
-          event.preventDefault();
-          applyWorkspaceMutation((prev) =>
-            prev.selectedTaskId ? cycleTaskPriority(prev, prev.selectedTaskId) : prev
-          );
-          break;
-        case 'u':
-          event.preventDefault();
-          applyWorkspaceMutation((prev) => undoState(prev));
-          break;
-        case 'e':
-        case 'i':
-        case 'Enter':
-          if (workspace.selectedTaskId) {
-            event.preventDefault();
-            setInspectorOpen(true);
-            setInspectorFocusTrigger((n) => n + 1);
-          }
-          break;
-        case 'r':
-          event.preventDefault();
-          setRelativeNumbers((prev) => {
-            const next = !prev;
-            setWorkspace((w) => ({
-              ...w,
-              lastMessage: next
-                ? 'Enabled relative Vim line numbers'
-                : 'Switched to absolute queue ranks',
-            }));
-            return next;
-          });
-          break;
-        case '/':
-          event.preventDefault();
-          searchInputRef.current?.focus();
-          break;
-        case ':':
-          event.preventDefault();
-          setCommandText('');
-          setCommandMode(true);
-          break;
-        case '?':
-          event.preventDefault();
-          setKeymapOpen(true);
-          break;
-        case 'Escape':
-          clearPendingChord();
-          if (workspace.searchQuery || workspace.priorityFilter !== 'all') {
-            setWorkspace((prev) => ({
-              ...prev,
-              searchQuery: '',
-              priorityFilter: 'all',
-              lastMessage: 'Cleared active filters',
-            }));
-          }
-          break;
-      }
-    };
-
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [
-    applyWorkspaceMutation,
-    armChord,
-    clearPendingChord,
+  const { pendingChord } = useKeyboardShortcuts({
+    enabled: showWorkspace && !anyModalOpen,
     commandMode,
-    keymapOpen,
-    obeTargetId,
-    openQuickAdd,
-    pendingChord,
     quickAddOpen,
-    showWorkspace,
-    workspaceModalOpen,
-    workspace.priorityFilter,
-    workspace.searchQuery,
-    workspace.selectedTaskId,
-  ]);
+    selectedTaskId: workspace.selectedTaskId,
+    priorityFilter: workspace.priorityFilter,
+    searchQuery: workspace.searchQuery,
+    setWorkspace,
+    applyWorkspaceMutation,
+    openQuickAdd,
+    openTaskModal: () => setTaskModalOpen(true),
+    startFocusOnSelected: () => {
+      if (workspace.selectedTaskId) {
+        focusTimer.startFocusForTask(workspace.selectedTaskId);
+      }
+    },
+    openObeModal: (taskId) => setObeTargetId(taskId),
+    openWorkspaceModal: () => setWorkspaceModalOpen(true),
+    openKeymap: () => setKeymapOpen(true),
+    openCommandMode: () => {
+      setCommandText('');
+      setCommandMode(true);
+    },
+    focusSearch: () => searchInputRef.current?.focus(),
+    toggleRelativeNumbers: () => {
+      setRelativeNumbers((prev) => {
+        const next = !prev;
+        setWorkspace((w) => ({
+          ...w,
+          lastMessage: next
+            ? 'Enabled relative Vim line numbers'
+            : 'Switched to absolute queue ranks',
+        }));
+        return next;
+      });
+    },
+  });
 
   // Drag-and-drop handlers
+  const clearDragState = useCallback(() => {
+    setDraggingTaskId(null);
+    setDropTarget(null);
+    setDragOverBucket(null);
+    setDragOverWorkspaceId(null);
+  }, []);
+
   const handleDragStart = useCallback(
     (taskId: string, event: React.DragEvent<HTMLDivElement>) => {
       setDraggingTaskId(taskId);
@@ -812,7 +395,7 @@ export default function App() {
       event.dataTransfer.effectAllowed = 'move';
       event.dataTransfer.setData('text/plain', taskId);
     },
-    []
+    [setWorkspace]
   );
 
   const handleDragOverRow = useCallback(
@@ -821,8 +404,8 @@ export default function App() {
       event.preventDefault();
       event.dataTransfer.dropEffect = 'move';
       const rect = event.currentTarget.getBoundingClientRect();
-      const midpoint = rect.top + rect.height / 2;
-      const placement: 'before' | 'after' = event.clientY < midpoint ? 'before' : 'after';
+      const placement: 'before' | 'after' =
+        event.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
       setDropTarget((prev) =>
         prev?.taskId === targetTaskId && prev.placement === placement
           ? prev
@@ -842,90 +425,93 @@ export default function App() {
           reorderTaskRelativeToTarget(prev, draggedId, targetTaskId, placement)
         );
       }
-      setDraggingTaskId(null);
-      setDropTarget(null);
+      clearDragState();
     },
-    [applyWorkspaceMutation, canReorder, draggingTaskId, dropTarget]
+    [applyWorkspaceMutation, canReorder, clearDragState, draggingTaskId, dropTarget]
   );
-
-  const handleDragEnd = useCallback(() => {
-    setDraggingTaskId(null);
-    setDropTarget(null);
-    setDragOverBucket(null);
-    setDragOverWorkspaceId(null);
-  }, []);
 
   const handleDropTaskOnBucket = useCallback(
     (targetBucket: TaskBucket) => {
       if (!draggingTaskId) return;
       const draggedId = draggingTaskId;
-      setDraggingTaskId(null);
-      setDropTarget(null);
-      setDragOverBucket(null);
-      setDragOverWorkspaceId(null);
+      clearDragState();
       if (targetBucket === 'obe') {
         setObeTargetId(draggedId);
         return;
       }
       applyWorkspaceMutation((prev) => moveTaskToBucket(prev, draggedId, targetBucket));
     },
-    [applyWorkspaceMutation, draggingTaskId]
+    [applyWorkspaceMutation, clearDragState, draggingTaskId]
   );
 
   const handleDropTaskOnWorkspace = useCallback(
     (targetWorkspaceId: string) => {
       if (!draggingTaskId) return;
       const draggedId = draggingTaskId;
-      setDraggingTaskId(null);
-      setDropTarget(null);
-      setDragOverBucket(null);
-      setDragOverWorkspaceId(null);
+      clearDragState();
       applyWorkspaceMutation((prev) => moveTaskToWorkspace(prev, draggedId, targetWorkspaceId));
     },
-    [applyWorkspaceMutation, draggingTaskId]
+    [applyWorkspaceMutation, clearDragState, draggingTaskId]
   );
 
-  // Loading state while Firebase Auth initializes
-  if (!authReady && !localSandboxMode) {
+  // Initializing auth or verifying allowlist
+  if ((!authReady || (user && accessStatus === 'checking')) && !showWorkspace) {
     return (
       <div className="flex h-dvh items-center justify-center bg-[#0B0D10] font-mono text-xs text-[#8A94A6]">
-        Initializing workspace...
+        {user ? 'Verifying account access...' : 'Initializing Kachow...'}
       </div>
     );
   }
 
-  // Unauthenticated view: clean Sign-In Screen with local sandbox fallback
+  // Unauthenticated or invite-only denied view
   if (!showWorkspace) {
     return (
       <SignInScreen
         loading={authBusy}
         error={authError}
+        deniedEmail={accessStatus === 'denied' ? (user?.email ?? 'this account') : null}
         onSignInGoogle={() => {
           void handleSignInGoogle();
         }}
-        onContinueLocal={() => {
-          setWorkspace(loadLocalInitialState());
-          setLocalSandboxMode(true);
+        onSignOut={() => {
+          void handleSignOut();
         }}
+        onContinueLocal={enterLocalSandbox}
       />
     );
   }
 
-  const accountSummary: AccountSummary = user
-    ? {
-        mode: 'cloud',
-        displayName: user.displayName || user.email?.split('@')[0] || 'Google Account',
-        email: user.email || '',
-        syncing: cloudSyncing,
-      }
-    : {
-        mode: 'local',
-        displayName: 'Local sandbox',
-        email: '',
-        syncing: false,
-      };
-
   const activeBucketMeta = BUCKET_META[workspace.activeBucket];
+
+  const renderQuickAdd = (position: 'top' | 'bottom') => {
+    if (!quickAddOpen || quickAddPosition !== position) return null;
+    return (
+      <QuickAddBar
+        isOpen={quickAddOpen}
+        position={position}
+        bucket={captureIdeaMode ? 'ideas' : workspace.activeBucket}
+        captureIdeaMode={captureIdeaMode}
+        currentBufferLabel={activeBucketMeta.shortLabel}
+        onSubmit={({ rawTitle, priority, position: pos, captureIdeaMode: isIdeaCapture }) => {
+          applyWorkspaceMutation((prev) =>
+            addTask(prev, {
+              rawTitle,
+              priority,
+              position: pos,
+              bucket: isIdeaCapture ? 'ideas' : prev.activeBucket,
+              stayInCurrentBucket: isIdeaCapture,
+            })
+          );
+          setQuickAddOpen(false);
+          setCaptureIdeaMode(false);
+        }}
+        onCancel={() => {
+          setQuickAddOpen(false);
+          setCaptureIdeaMode(false);
+        }}
+      />
+    );
+  };
 
   return (
     <div className="flex h-dvh flex-col overflow-hidden bg-[#0B0D10] text-[#E6EAF0]">
@@ -942,27 +528,24 @@ export default function App() {
           dragOverBucket={dragOverBucket}
           mobileOpen={mobileNavOpen}
           account={accountSummary}
+          isAdmin={isAdmin}
           onCloseMobile={() => setMobileNavOpen(false)}
-          onSelectWorkspace={(wsId) =>
-            setWorkspace((prev) => switchWorkspace(prev, wsId))
-          }
+          onSelectWorkspace={(wsId) => setWorkspace((prev) => switchWorkspace(prev, wsId))}
           onOpenWorkspaceModal={() => setWorkspaceModalOpen(true)}
           onDropTaskOnWorkspace={handleDropTaskOnWorkspace}
           onDragOverWorkspace={setDragOverWorkspaceId}
-          onSelectBucket={(bucket) =>
-            setWorkspace((prev) => switchBucket(prev, bucket))
-          }
+          onSelectBucket={(bucket) => setWorkspace((prev) => switchBucket(prev, bucket))}
           onSelectPriorityFilter={(filter) =>
             setWorkspace((prev) => ({
               ...prev,
               priorityFilter: filter,
-              lastMessage:
-                filter === 'all' ? 'Showing all priorities' : `Filtered to P${filter}`,
+              lastMessage: filter === 'all' ? 'Showing all priorities' : `Filtered to P${filter}`,
             }))
           }
           onDropTaskOnBucket={handleDropTaskOnBucket}
           onDragOverBucket={setDragOverBucket}
           onOpenKeymap={() => setKeymapOpen(true)}
+          onOpenAccessManager={() => setAccessModalOpen(true)}
           onExportJson={() => {
             exportTasksJson(workspace.tasks, workspace.workspaces);
             setWorkspace((prev) => ({
@@ -970,9 +553,7 @@ export default function App() {
               lastMessage: `Exported ${prev.tasks.length} tasks across ${prev.workspaces.length} workspaces`,
             }));
           }}
-          onResetDemo={() => {
-            setWorkspace(createInitialState(SEED_TASKS, SEED_WORKSPACES));
-          }}
+          onResetDemo={handleResetDemo}
           onSignInGoogle={() => {
             void handleSignInGoogle();
           }}
@@ -981,7 +562,7 @@ export default function App() {
           }}
         />
 
-        {/* Center Main Buffer */}
+        {/* Full-Width Main Buffer */}
         <main className="flex min-w-0 flex-1 flex-col bg-[#0B0D10]">
           {/* Top Bar */}
           <header className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-[#1D222C] px-4 sm:px-5">
@@ -1022,8 +603,8 @@ export default function App() {
               </div>
             </div>
 
-            {/* Search Input & Primary Action */}
-            <div className="flex shrink-0 items-center justify-end gap-2 sm:max-w-sm sm:flex-1">
+            {/* Search Input, Focus Trigger & Primary Action */}
+            <div className="flex shrink-0 items-center justify-end gap-2 sm:max-w-md sm:flex-1">
               <div className="relative hidden w-full items-center sm:flex">
                 <Search
                   aria-hidden="true"
@@ -1064,15 +645,26 @@ export default function App() {
                     type="button"
                     title="Clear search filter (Esc)"
                     aria-label="Clear search query"
-                    onClick={() =>
-                      setWorkspace((prev) => ({ ...prev, searchQuery: '' }))
-                    }
+                    onClick={() => setWorkspace((prev) => ({ ...prev, searchQuery: '' }))}
                     className="absolute right-2 rounded p-0.5 text-[#7A8496] hover:text-[#E6EAF0]"
                   >
                     <X className="h-3.5 w-3.5" />
                   </button>
                 )}
               </div>
+
+              {selectedTask && selectedTask.bucket !== 'completed' && selectedTask.bucket !== 'obe' && (
+                <button
+                  type="button"
+                  data-testid="header-focus-btn"
+                  title="Start Focus timer on selected task (f)"
+                  onClick={() => handleStartFocus(selectedTask.id)}
+                  className="flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-[#3B2E17] bg-[#1A160E] px-2.5 text-xs font-medium text-[#E5A93C] transition-colors hover:border-[#E5A93C]/60 hover:bg-[#241E12] whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E5A93C]"
+                >
+                  <Play className="h-3 w-3" />
+                  <span className="hidden md:inline">Focus</span>
+                </button>
+              )}
 
               <button
                 type="button"
@@ -1089,9 +681,7 @@ export default function App() {
 
           {/* Subtle Workspace Sub-toolbar */}
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#181C24] bg-[#0D1015] px-4 py-2 text-xs text-[#808A9D] sm:px-5">
-            <p className="truncate text-xs text-[#838D9F]">
-              {activeBucketMeta.description}
-            </p>
+            <p className="truncate text-xs text-[#838D9F]">{activeBucketMeta.description}</p>
 
             <div className="flex shrink-0 items-center gap-3">
               <button
@@ -1104,6 +694,19 @@ export default function App() {
                 <Lightbulb className="h-3 w-3" />
                 <span>Capture idea</span>
               </button>
+
+              {selectedTask && (
+                <button
+                  type="button"
+                  data-testid="edit-selected-btn"
+                  title="Edit selected task details & dates (Enter / e)"
+                  onClick={() => setTaskModalOpen(true)}
+                  className="flex items-center gap-1 font-mono text-[11.5px] text-[#9BA4B5] transition-colors hover:text-[#F4F6F9] whitespace-nowrap"
+                >
+                  <Pencil className="h-3 w-3" />
+                  <span>Edit</span>
+                </button>
+              )}
 
               {workspace.activeBucket === 'obe' && counts.obe > 0 && (
                 <button
@@ -1145,57 +748,20 @@ export default function App() {
               >
                 {relativeNumbers ? 'Rel #' : 'Rank #'}
               </button>
-
-              <button
-                type="button"
-                data-testid="inspector-toggle-btn"
-                title={
-                  inspectorOpen
-                    ? 'Hide task inspector (Enter / e to focus)'
-                    : 'Show task inspector (Enter / e)'
-                }
-                onClick={() => setInspectorOpen((prev) => !prev)}
-                aria-pressed={inspectorOpen}
-                aria-label={inspectorOpen ? 'Hide task inspector' : 'Show task inspector'}
-                className={`flex items-center gap-1 font-mono text-[11.5px] transition-colors whitespace-nowrap ${
-                  inspectorOpen
-                    ? 'text-[#E5A93C]'
-                    : 'text-[#848E9F] hover:text-[#E6EAF0]'
-                }`}
-              >
-                <PanelRight className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">Inspector</span>
-              </button>
             </div>
           </div>
 
+          {/* Minimized Focus Timer Bar */}
+          <FocusBar
+            timer={focusTimer}
+            task={focusedTask}
+            onCompleteTask={(taskId) =>
+              applyWorkspaceMutation((prev) => toggleTaskComplete(prev, taskId))
+            }
+          />
+
           {/* Inline Quick Add / Idea Capture Bar (Top) */}
-          {quickAddOpen && quickAddPosition === 'top' && (
-            <QuickAddBar
-              isOpen={quickAddOpen}
-              position="top"
-              bucket={captureIdeaMode ? 'ideas' : workspace.activeBucket}
-              captureIdeaMode={captureIdeaMode}
-              currentBufferLabel={activeBucketMeta.shortLabel}
-              onSubmit={({ rawTitle, priority, position, captureIdeaMode: isIdeaCapture }) => {
-                applyWorkspaceMutation((prev) =>
-                  addTask(prev, {
-                    rawTitle,
-                    priority,
-                    position,
-                    bucket: isIdeaCapture ? 'ideas' : prev.activeBucket,
-                    stayInCurrentBucket: isIdeaCapture,
-                  })
-                );
-                setQuickAddOpen(false);
-                setCaptureIdeaMode(false);
-              }}
-              onCancel={() => {
-                setQuickAddOpen(false);
-                setCaptureIdeaMode(false);
-              }}
-            />
-          )}
+          {renderQuickAdd('top')}
 
           {/* Task Buffer List */}
           <div data-testid="task-list" className="min-h-0 flex-1 overflow-y-auto">
@@ -1266,101 +832,50 @@ export default function App() {
                 </div>
               </div>
             ) : (
-              <div>
-                {visibleTasks.map((task, idx) => (
+              <div role="list" aria-label={activeBucketMeta.label}>
+                {visibleTasks.map((task, index) => (
                   <TaskRow
                     key={task.id}
                     task={task}
-                    index={idx}
+                    index={index}
                     selectedIndex={selectedVisibleIndex}
                     relativeNumbers={relativeNumbers}
                     isSelected={task.id === workspace.selectedTaskId}
+                    isFocused={focusTimer.view !== 'closed' && focusTimer.taskId === task.id}
                     isDragging={draggingTaskId === task.id}
-                    dropPlacement={
-                      dropTarget?.taskId === task.id ? dropTarget.placement : null
-                    }
+                    dropPlacement={dropTarget?.taskId === task.id ? dropTarget.placement : null}
                     canReorder={canReorder}
-                    onSelect={(id) =>
-                      setWorkspace((prev) => ({ ...prev, selectedTaskId: id }))
+                    onSelect={(taskId) =>
+                      setWorkspace((prev) => ({ ...prev, selectedTaskId: taskId }))
                     }
-                    onInspect={(id) => {
-                      setWorkspace((prev) => ({ ...prev, selectedTaskId: id }));
-                      setInspectorOpen(true);
-                      setInspectorFocusTrigger((n) => n + 1);
-                    }}
-                    onToggleComplete={(id) =>
-                      applyWorkspaceMutation((prev) => toggleTaskComplete(prev, id))
+                    onEdit={handleOpenTaskModal}
+                    onStartFocus={handleStartFocus}
+                    onToggleComplete={(taskId) =>
+                      applyWorkspaceMutation((prev) => toggleTaskComplete(prev, taskId))
                     }
-                    onMoveToBacklog={(id) =>
-                      applyWorkspaceMutation((prev) => moveTaskToBucket(prev, id, 'backlog'))
+                    onMoveToBacklog={(taskId) =>
+                      applyWorkspaceMutation((prev) => moveTaskToBucket(prev, taskId, 'backlog'))
                     }
-                    onPromoteToActive={(id) =>
-                      applyWorkspaceMutation((prev) => moveTaskToBucket(prev, id, 'active'))
+                    onPromoteToActive={(taskId) =>
+                      applyWorkspaceMutation((prev) => moveTaskToBucket(prev, taskId, 'active'))
                     }
-                    onRequestObe={(id) => setObeTargetId(id)}
-                    onDelete={(id) =>
-                      applyWorkspaceMutation((prev) => deleteTask(prev, id))
+                    onRequestObe={(taskId) => setObeTargetId(taskId)}
+                    onDelete={(taskId) =>
+                      applyWorkspaceMutation((prev) => deleteTask(prev, taskId))
                     }
                     onDragStart={handleDragStart}
                     onDragOver={handleDragOverRow}
                     onDrop={handleDropOnRow}
-                    onDragEnd={handleDragEnd}
+                    onDragEnd={clearDragState}
                   />
                 ))}
               </div>
             )}
-
-            {/* Inline Quick Add Bar (Bottom) */}
-            {quickAddOpen && quickAddPosition === 'bottom' && (
-              <QuickAddBar
-                isOpen={quickAddOpen}
-                position="bottom"
-                bucket={workspace.activeBucket}
-                captureIdeaMode={false}
-                onSubmit={({ rawTitle, priority, position }) => {
-                  applyWorkspaceMutation((prev) =>
-                    addTask(prev, { rawTitle, priority, position })
-                  );
-                  setQuickAddOpen(false);
-                }}
-                onCancel={() => setQuickAddOpen(false)}
-              />
-            )}
           </div>
-        </main>
 
-        {/* Contextual Right Task Inspector */}
-        <TaskInspector
-          task={selectedTask}
-          workspaces={workspace.workspaces}
-          isOpen={inspectorOpen && Boolean(selectedTask)}
-          isDesktopDocked={isWideDesktop}
-          canReorder={canReorder}
-          focusTrigger={inspectorFocusTrigger}
-          onClose={() => {
-            setInspectorOpen(false);
-            setInspectorEditing(false);
-          }}
-          onSave={(taskId, patch) => {
-            applyWorkspaceMutation((prev) => updateTask(prev, taskId, patch));
-          }}
-          onMoveBucket={(taskId, bucket) => {
-            applyWorkspaceMutation((prev) => moveTaskToBucket(prev, taskId, bucket));
-          }}
-          onMoveWorkspace={(taskId, targetWorkspaceId) => {
-            applyWorkspaceMutation((prev) =>
-              moveTaskToWorkspace(prev, taskId, targetWorkspaceId)
-            );
-          }}
-          onMoveRank={(taskId, direction) => {
-            applyWorkspaceMutation((prev) => reorderTaskByStep(prev, taskId, direction));
-          }}
-          onRequestObe={(taskId) => setObeTargetId(taskId)}
-          onDelete={(taskId) => {
-            applyWorkspaceMutation((prev) => deleteTask(prev, taskId));
-          }}
-          onEditingFocusChange={setInspectorEditing}
-        />
+          {/* Inline Quick Add Bar (Bottom) */}
+          {renderQuickAdd('bottom')}
+        </main>
       </div>
 
       {/* Bottom Vim Mode & Command Bar */}
@@ -1383,35 +898,88 @@ export default function App() {
         onUndo={() => applyWorkspaceMutation((prev) => undoState(prev))}
       />
 
+      {/* Centered Keyboard-First Task Editor Modal */}
+      <TaskModal
+        task={selectedTask}
+        workspaces={workspace.workspaces}
+        isOpen={taskModalOpen}
+        canReorder={canReorder}
+        onClose={() => setTaskModalOpen(false)}
+        onSave={(taskId, patch) =>
+          applyWorkspaceMutation((prev) => updateTask(prev, taskId, patch))
+        }
+        onStartFocus={handleStartFocus}
+        onMoveBucket={(taskId, bucket) =>
+          applyWorkspaceMutation((prev) => moveTaskToBucket(prev, taskId, bucket))
+        }
+        onMoveWorkspace={(taskId, workspaceId) =>
+          applyWorkspaceMutation((prev) => moveTaskToWorkspace(prev, taskId, workspaceId))
+        }
+        onMoveRank={(taskId, direction) =>
+          applyWorkspaceMutation((prev) => reorderTaskByStep(prev, taskId, direction))
+        }
+        onRequestObe={(taskId) => setObeTargetId(taskId)}
+        onDelete={(taskId) => applyWorkspaceMutation((prev) => deleteTask(prev, taskId))}
+      />
+
+      {/* Distraction-Free Focus & Break Timer Modal */}
+      <FocusModal
+        timer={focusTimer}
+        task={focusedTask}
+        onCompleteTask={(taskId) =>
+          applyWorkspaceMutation((prev) => toggleTaskComplete(prev, taskId))
+        }
+      />
+
       {/* Workspace Switcher & Manager Modal */}
       <WorkspaceModal
         isOpen={workspaceModalOpen}
         workspaces={workspace.workspaces}
         activeWorkspaceId={workspace.activeWorkspaceId}
         taskCounts={workspaceCounts}
-        onSelect={(wsId) => setWorkspace((prev) => switchWorkspace(prev, wsId))}
-        onCreate={(name) => applyWorkspaceMutation((prev) => createWorkspace(prev, name))}
-        onRename={(wsId, name) =>
-          applyWorkspaceMutation((prev) => renameWorkspace(prev, wsId, name))
+        onSelect={(workspaceId) =>
+          setWorkspace((prev) => switchWorkspace(prev, workspaceId))
         }
-        onDelete={(wsId) => applyWorkspaceMutation((prev) => deleteWorkspace(prev, wsId))}
+        onCreate={(name) =>
+          applyWorkspaceMutation((prev) => createWorkspace(prev, name))
+        }
+        onRename={(workspaceId, name) =>
+          applyWorkspaceMutation((prev) => renameWorkspace(prev, workspaceId, name))
+        }
+        onDelete={(workspaceId) =>
+          applyWorkspaceMutation((prev) => deleteWorkspace(prev, workspaceId))
+        }
         onClose={() => setWorkspaceModalOpen(false)}
       />
 
-      {/* OBE Reason Modal */}
+      {/* OBE Reason Prompt Modal */}
       <ObePromptModal
         task={obeTargetTask}
-        onConfirm={(taskId, reason) => {
-          applyWorkspaceMutation((prev) =>
-            moveTaskToBucket(prev, taskId, 'obe', { obeReason: reason })
-          );
+        onConfirm={(reason) => {
+          if (obeTargetId) {
+            applyWorkspaceMutation((prev) =>
+              moveTaskToBucket(prev, obeTargetId, 'obe', { obeReason: reason })
+            );
+          }
           setObeTargetId(null);
         }}
         onCancel={() => setObeTargetId(null)}
       />
 
+      {/* Admin-Only Cloud Access Allowlist Modal */}
+      <AccessManagerModal
+        isOpen={accessModalOpen && isAdmin && accountSummary.mode === 'cloud'}
+        entries={allowedEmails}
+        onAddEmail={handleAddAllowedEmail}
+        onRemoveEmail={handleRemoveAllowedEmail}
+        onClose={() => setAccessModalOpen(false)}
+      />
+
       {/* Keyboard Shortcuts Reference Modal */}
       <KeymapModal isOpen={keymapOpen} onClose={() => setKeymapOpen(false)} />
+
+      {/* PWA Offline Status Toast */}
+      <OfflineIndicator />
     </div>
   );
 }

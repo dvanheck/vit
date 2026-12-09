@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { LIMITS } from '../lib/firestoreSync';
 import { TaskBucket, TaskPriority } from '../types/task';
 import { BUCKET_META } from '../utils/taskReducer';
 
@@ -29,12 +30,12 @@ export function QuickAddBar({
   const [value, setValue] = useState('');
   const [priority, setPriority] = useState<TaskPriority>(2);
   const [error, setError] = useState('');
-  const inputRef = useRef<HTMLInputElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
     if (isOpen) {
       setError('');
-      setTimeout(() => {
+      window.setTimeout(() => {
         inputRef.current?.focus();
       }, 0);
     }
@@ -42,8 +43,9 @@ export function QuickAddBar({
 
   if (!isOpen) return null;
 
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
+  const lineCount = Math.min(4, Math.max(1, value.split('\n').length));
+
+  const submitForm = () => {
     if (!value.trim()) {
       setError(
         captureIdeaMode
@@ -60,15 +62,18 @@ export function QuickAddBar({
 
   return (
     <form
-      onSubmit={handleSubmit}
+      onSubmit={(e) => {
+        e.preventDefault();
+        submitForm();
+      }}
       aria-label={captureIdeaMode ? 'Capture research idea' : 'Create new task'}
       className="border-b border-[#252C38] bg-[#13171F] px-4 py-3 sm:px-5"
     >
-      <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
-        <div className="flex min-w-0 flex-1 items-center gap-2.5">
+      <div className="flex flex-col gap-2.5 sm:flex-row sm:items-start">
+        <div className="flex min-w-0 flex-1 items-start gap-2.5 pt-0.5">
           <span
             aria-hidden="true"
-            className={`font-mono text-xs font-semibold select-none ${
+            className={`pt-0.5 font-mono text-xs font-semibold select-none ${
               captureIdeaMode ? 'text-[#60A5FA]' : 'text-[#E5A93C]'
             }`}
           >
@@ -77,11 +82,11 @@ export function QuickAddBar({
           <label htmlFor="quick-add-task-input" className="sr-only">
             {captureIdeaMode ? 'New research idea' : 'New task title'}
           </label>
-          <input
+          <textarea
             id="quick-add-task-input"
             ref={inputRef}
-            type="text"
-            maxLength={240}
+            rows={lineCount}
+            maxLength={LIMITS.TITLE_MAX}
             value={value}
             onChange={(e) => {
               setValue(e.target.value);
@@ -94,18 +99,21 @@ export function QuickAddBar({
                 setValue('');
                 setError('');
                 onCancel();
+              } else if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault();
+                submitForm();
               }
             }}
             placeholder={
               captureIdeaMode
-                ? `Park a thought in Ideas (stays in ${currentBufferLabel || 'current buffer'})...`
-                : `Add to ${BUCKET_META[bucket].shortLabel} (supports !1 !2 !3 and #area)...`
+                ? `Park a thought in Ideas (Shift+Enter for newline · stays in ${currentBufferLabel || 'current buffer'})...`
+                : `Add to ${BUCKET_META[bucket].shortLabel} (!1 !2 !3, #area · Shift+Enter for multiline)...`
             }
-            className="w-full bg-transparent text-[14.5px] text-[#F4F6F9] placeholder-[#6C7689] focus:outline-none"
+            className="w-full resize-none bg-transparent text-[14.5px] leading-snug text-[#F4F6F9] placeholder-[#6C7689] focus:outline-none"
           />
         </div>
 
-        <div className="flex items-center justify-between gap-2 sm:justify-end">
+        <div className="flex shrink-0 items-center justify-between gap-2 sm:justify-end">
           <div
             role="group"
             aria-label="New task priority"

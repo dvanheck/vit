@@ -31,6 +31,7 @@ const COMMAND_SUGGESTIONS = [
   ':p3',
   ':sort priority',
   ':clear-obe',
+  ':focus',
   ':undo',
   ':help',
 ];
@@ -115,7 +116,7 @@ export function CommandBar({
                   onCommandTextChange(matchingSuggestion.slice(1));
                 }
               }}
-              placeholder="ws <name> | ws-new <name> | move-ws <name> | new <task> | idea <thought> | obe [reason]"
+              placeholder="ws <name> | new <task> | idea <thought> | focus | obe [reason]"
               className="w-full bg-transparent text-xs text-[#F4F6F9] placeholder-[#616B7D] focus:outline-none"
             />
           </form>
@@ -161,6 +162,10 @@ export function CommandBar({
           ·
         </span>
         <span>J/K rank</span>
+        <span aria-hidden="true" className="text-[#2C3340]">
+          ·
+        </span>
+        <span>f focus</span>
         <span aria-hidden="true" className="text-[#2C3340]">
           ·
         </span>

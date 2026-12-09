@@ -1,8 +1,45 @@
 {
   "entities": {
+    "AllowedEmail": {
+      "title": "AllowedEmail",
+      "description": "Allowlisted Google account email permitted to access Kachow cloud workspaces. Managed exclusively by the bootstrap admin.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 254,
+          "pattern": "^[a-z0-9._%+\\-]+@[a-z0-9.\\-]+\\.[a-z]{2,}$",
+          "description": "Normalized lowercase Gmail / Google account email matching the document ID."
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Optional short label (e.g. friend or teammate name) for admin reference."
+        },
+        "addedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the admin who approved this account."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable server timestamp when the email was added to the allowlist."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest allowlist entry update."
+        }
+      },
+      "required": ["email", "note", "addedBy", "createdAt", "updatedAt"]
+    },
     "UserWorkspace": {
       "title": "UserWorkspace",
-      "description": "Private per-user root metadata document isolating each authenticated user's workspaces and tasks.",
+      "description": "Private per-user root metadata document isolating each allowlisted user's workspaces and tasks.",
       "type": "object",
       "properties": {
         "ownerId": {
@@ -91,8 +128,8 @@
         "title": {
           "type": "string",
           "minLength": 1,
-          "maxLength": 240,
-          "description": "Concise task title or forming research idea."
+          "maxLength": 500,
+          "description": "Task title or multiline task description / forming research idea."
         },
         "notes": {
           "type": "string",
@@ -161,17 +198,21 @@
     }
   },
   "firestore": {
+    "/allowedEmails/{emailKey}": {
+      "schema": { "$ref": "#/entities/AllowedEmail" },
+      "description": "Admin-managed allowlist of approved Gmail addresses. Only the bootstrap admin may list or modify entries; any verified user may only check their own normalized email document."
+    },
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserWorkspace" },
-      "description": "Private account root document owned exclusively by {userId}. Acts as the Master Gate parent for all subcollection writes."
+      "description": "Private account root document owned exclusively by allowlisted {userId}. Acts as the Master Gate parent for all subcollection writes."
     },
     "/users/{userId}/workspaces/{workspaceId}": {
       "schema": { "$ref": "#/entities/Workspace" },
-      "description": "User-defined workspaces (e.g. Work, Homelab, Personal) owned exclusively by {userId}."
+      "description": "User-defined workspaces (e.g. Work, Homelab, Personal) owned exclusively by allowlisted {userId}."
     },
     "/users/{userId}/tasks/{taskId}": {
       "schema": { "$ref": "#/entities/Task" },
-      "description": "Private tasks and research ideas scoped to a workspaceId and owned exclusively by {userId}."
+      "description": "Private tasks and research ideas scoped to a workspaceId and owned exclusively by allowlisted {userId}."
     }
   }
 }

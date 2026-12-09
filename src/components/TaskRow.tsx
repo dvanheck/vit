@@ -7,6 +7,8 @@ import {
   Inbox,
   Lightbulb,
   Minus,
+  Pencil,
+  Play,
   Trash2,
 } from 'lucide-react';
 import { Task } from '../types/task';
@@ -22,11 +24,13 @@ interface TaskRowProps {
   selectedIndex: number;
   relativeNumbers: boolean;
   isSelected: boolean;
+  isFocused: boolean;
   isDragging: boolean;
   dropPlacement: 'before' | 'after' | null;
   canReorder: boolean;
   onSelect: (taskId: string) => void;
-  onInspect: (taskId: string) => void;
+  onEdit: (taskId: string) => void;
+  onStartFocus: (taskId: string) => void;
   onToggleComplete: (taskId: string) => void;
   onMoveToBacklog: (taskId: string) => void;
   onPromoteToActive: (taskId: string) => void;
@@ -50,11 +54,13 @@ export function TaskRow({
   selectedIndex,
   relativeNumbers,
   isSelected,
+  isFocused,
   isDragging,
   dropPlacement,
   canReorder,
   onSelect,
-  onInspect,
+  onEdit,
+  onStartFocus,
   onToggleComplete,
   onMoveToBacklog,
   onPromoteToActive,
@@ -87,7 +93,7 @@ export function TaskRow({
       onDragOver={(e) => onDragOver(task.id, e)}
       onDrop={(e) => onDrop(task.id, e)}
       onDragEnd={onDragEnd}
-      className={`group relative flex items-center gap-3 border-b border-[#181C24] px-3 py-2.5 transition-colors duration-150 sm:px-5 ${
+      className={`group relative flex items-start gap-3 border-b border-[#181C24] px-3 py-2.5 transition-colors duration-150 sm:px-5 ${
         isDragging
           ? 'opacity-40 bg-[#141820]'
           : isSelected
@@ -110,7 +116,7 @@ export function TaskRow({
       )}
 
       {/* Cursor + Line/Rank Gutter */}
-      <div className="flex w-11 shrink-0 items-center justify-end gap-1.5 font-mono text-xs tabular-nums select-none">
+      <div className="flex w-11 shrink-0 items-center justify-end gap-1.5 pt-0.5 font-mono text-xs tabular-nums select-none">
         <span
           aria-hidden="true"
           className={`w-2.5 text-center transition-opacity ${
@@ -119,11 +125,7 @@ export function TaskRow({
         >
           ▸
         </span>
-        <span
-          className={
-            isSelected ? 'text-[#E5A93C] font-medium' : 'text-[#5E6778]'
-          }
-        >
+        <span className={isSelected ? 'text-[#E5A93C] font-medium' : 'text-[#5E6778]'}>
           {lineNumber}
         </span>
       </div>
@@ -136,7 +138,7 @@ export function TaskRow({
             ? 'Drag to prioritize (J / K or Shift+↓ / ↑) or drop onto a sidebar buffer/workspace'
             : undefined
         }
-        className={`hidden shrink-0 text-[#555E6F] transition-colors sm:inline-flex ${
+        className={`hidden shrink-0 pt-0.5 text-[#555E6F] transition-colors sm:inline-flex ${
           canReorder
             ? 'cursor-grab active:cursor-grabbing group-hover:text-[#909AAE]'
             : 'opacity-25'
@@ -166,7 +168,7 @@ export function TaskRow({
           e.stopPropagation();
           onToggleComplete(task.id);
         }}
-        className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-[4px] border transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#E5A93C] ${
+        className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-[4px] border transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#E5A93C] ${
           isCompleted
             ? 'border-[#34D399]/70 bg-[#34D399]/15 text-[#34D399]'
             : isObe
@@ -185,17 +187,17 @@ export function TaskRow({
         )}
       </button>
 
-      {/* Task Title & Clean Unboxed Metadata */}
+      {/* Multiline Task Title & Clean Unboxed Metadata */}
       <button
         type="button"
         onClick={() => onSelect(task.id)}
-        onDoubleClick={() => onInspect(task.id)}
-        title="Click to select (j / k) · Double-click to inspect (Enter / e)"
+        onDoubleClick={() => onEdit(task.id)}
+        title="Click to select (j / k) · Double-click to edit (Enter / e)"
         aria-label={`Select task "${task.title}"`}
-        className="min-w-0 flex-1 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E5A93C] rounded-sm"
+        className="min-w-0 flex-1 rounded-sm text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E5A93C]"
       >
         <div
-          className={`truncate text-[14.5px] leading-snug ${
+          className={`whitespace-pre-wrap break-words text-[14.5px] leading-snug ${
             isCompleted
               ? 'text-[#848E9F] line-through decoration-[#4B5364]'
               : isObe
@@ -208,7 +210,16 @@ export function TaskRow({
           {task.title}
         </div>
 
-        <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-[11.5px] leading-tight text-[#7B8598]">
+        <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-[11.5px] leading-tight text-[#7B8598]">
+          {isFocused && (
+            <>
+              <span className="font-semibold text-[#E5A93C]">Focusing</span>
+              <span aria-hidden="true" className="text-[#3C4454]">
+                ·
+              </span>
+            </>
+          )}
+
           <span className={priorityInfo.className}>{priorityInfo.label}</span>
           <span aria-hidden="true" className="text-[#3C4454]">
             ·
@@ -220,7 +231,7 @@ export function TaskRow({
               <span aria-hidden="true" className="text-[#3C4454]">
                 ·
               </span>
-              <span className="truncate max-w-[360px] text-[#A9B2C3]">
+              <span className="max-w-[420px] truncate text-[#A9B2C3]">
                 OBE: {task.obeReason}
               </span>
             </>
@@ -231,7 +242,7 @@ export function TaskRow({
               <span aria-hidden="true" className="hidden text-[#3C4454] md:inline">
                 ·
               </span>
-              <span className="hidden truncate max-w-[320px] text-[#788296] md:inline">
+              <span className="hidden max-w-[420px] truncate text-[#788296] md:inline">
                 {task.notes}
               </span>
             </>
@@ -244,7 +255,7 @@ export function TaskRow({
             dateTime={displayTime.iso}
             data-testid={`task-age-${task.id}`}
             title={exactTimestamp ? `${displayTime.label} ${exactTimestamp}` : undefined}
-            className="tabular-nums text-[#6E788B] transition-colors hover:text-[#C5CEDD] underline decoration-dotted decoration-transparent hover:decoration-[#5B6577] underline-offset-2"
+            className="tabular-nums text-[#6E788B] underline decoration-dotted decoration-transparent underline-offset-2 transition-colors hover:text-[#C5CEDD] hover:decoration-[#5B6577]"
           >
             {formatRelativeAge(displayTime.iso)}
           </time>
@@ -253,12 +264,46 @@ export function TaskRow({
 
       {/* Row Quick Actions (visible on selected row or hover) */}
       <div
-        className={`flex shrink-0 items-center gap-1 transition-opacity duration-150 ${
-          isSelected
+        className={`flex shrink-0 items-center gap-0.5 transition-opacity duration-150 ${
+          isSelected || isFocused
             ? 'opacity-100'
             : 'opacity-0 group-hover:opacity-100 focus-within:opacity-100'
         }`}
       >
+        {!isCompleted && !isObe && (
+          <button
+            type="button"
+            data-testid={`focus-task-btn-${task.id}`}
+            onClick={(e) => {
+              e.stopPropagation();
+              onStartFocus(task.id);
+            }}
+            title="Start Focus timer on this task (f)"
+            aria-label={`Start Focus timer on "${task.title}"`}
+            className={`flex h-8 w-8 items-center justify-center rounded transition-colors focus-visible:outline-2 focus-visible:outline-[#E5A93C] ${
+              isFocused
+                ? 'bg-[#262013] text-[#E5A93C]'
+                : 'text-[#8E98AB] hover:bg-[#1D232E] hover:text-[#E5A93C]'
+            }`}
+          >
+            <Play className="h-3.5 w-3.5" />
+          </button>
+        )}
+
+        <button
+          type="button"
+          data-testid={`edit-task-btn-${task.id}`}
+          onClick={(e) => {
+            e.stopPropagation();
+            onEdit(task.id);
+          }}
+          title="Edit task details & dates (Enter / e)"
+          aria-label={`Edit "${task.title}"`}
+          className="flex h-8 w-8 items-center justify-center rounded text-[#8E98AB] transition-colors hover:bg-[#1D232E] hover:text-[#F4F6F9] focus-visible:outline-2 focus-visible:outline-[#E5A93C]"
+        >
+          <Pencil className="h-3.5 w-3.5" />
+        </button>
+
         {task.bucket !== 'active' && (
           <button
             type="button"

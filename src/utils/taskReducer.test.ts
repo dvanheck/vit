@@ -1,17 +1,21 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { SEED_TASKS, SEED_WORKSPACES } from '../data/seedTasks';
+import { clampMinutes, formatTimerClock } from '../hooks/useFocusTimer';
 import {
   ACTIVE_WORKSPACE_STORAGE_KEY,
-  LEGACY_ACTIVE_WORKSPACE_STORAGE_KEY,
-  LEGACY_TASKS_STORAGE_KEY,
-  LEGACY_WORKSPACES_STORAGE_KEY,
+  DEFAULT_FOCUS_PREFS,
+  LEGACY_ACTIVE_WORKSPACE_STORAGE_KEYS,
+  LEGACY_TASKS_STORAGE_KEYS,
+  LEGACY_WORKSPACES_STORAGE_KEYS,
   TASKS_STORAGE_KEY,
   WORKSPACES_STORAGE_KEY,
   getExportFilename,
+  loadFocusPrefs,
   loadStoredActiveWorkspaceId,
   loadStoredTasks,
   loadStoredWorkspaces,
+  saveFocusPrefs,
 } from './storage';
 import {
   addTask,
@@ -44,6 +48,7 @@ import {
   switchWorkspace,
   toggleTaskComplete,
   undoState,
+  updateTask,
 } from './taskReducer';
 
 test('initializes normalized orders per workspace and selects first active task in active workspace', () => {
@@ -317,6 +322,10 @@ test('Vim command parser handles core commands, ideas capture, workspace command
   assert.deepEqual(parseVimCommand(':sort priority'), { type: 'sort', by: 'priority' });
   assert.deepEqual(parseVimCommand(':b2'), { type: 'bucket', target: 'ideas' });
   assert.deepEqual(parseVimCommand(':b5'), { type: 'bucket', target: 'obe' });
+  assert.deepEqual(parseVimCommand(':focus'), { type: 'focus' });
+  assert.deepEqual(parseVimCommand(':timer'), { type: 'focus' });
+  assert.deepEqual(parseVimCommand(':access'), { type: 'access' });
+  assert.deepEqual(parseVimCommand(':allowlist'), { type: 'access' });
   assert.equal(parseVimCommand(':unknowncmd').type, 'error');
 });
 
@@ -344,11 +353,37 @@ test('formats exact completion and OBE timestamps cleanly for reporting and hove
   assert.equal(formatExactDateTime(undefined), '');
 });
 
-test('formats vit JSON export filenames and migrates legacy triage localStorage keys without data loss', () => {
+test('preserves multiline task titles and allows up to 500 characters on add and update', () => {
+  const multilineRaw = 'Audit cluster failover !1 #infra\n- Check node quorum\n- Verify backup restore';
+  const parsed = parseQuickAddInput(multilineRaw);
+  assert.equal(parsed.priority, 1);
+  assert.equal(parsed.area, 'infra');
   assert.equal(
-    getExportFilename(new Date('2026-11-30T15:00:00.000Z')),
-    'vit-export-2026-11-30.json'
+    parsed.title,
+    'Audit cluster failover\n- Check node quorum\n- Verify backup restore'
   );
+
+  let state = createInitialState(SEED_TASKS, SEED_WORKSPACES);
+  const longTitle = `${'Detailed step '.repeat(35)}end`; // > 450 chars, < 500
+  state = addTask(state, { rawTitle: longTitle, id: 'tsk-long-1' });
+  const created = state.tasks.find((t) => t.id === 'tsk-long-1')!;
+  assert.equal(created.title.length, longTitle.trim().length);
+  assert.ok(created.title.length > 240);
+
+  const overLimit = 'x'.repeat(550);
+  state = updateTask(state, 'tsk-long-1', { title: overLimit });
+  assert.equal(state.tasks.find((t) => t.id === 'tsk-long-1')!.title.length, 500);
+});
+
+test('formats Focus Mode timer clocks, clamps minute bounds, and persists Focus preferences', () => {
+  assert.equal(formatTimerClock(25 * 60), '25:00');
+  assert.equal(formatTimerClock(65), '01:05');
+  assert.equal(formatTimerClock(-10), '00:00');
+  assert.equal(clampMinutes(25, 1, 180, 25), 25);
+  assert.equal(clampMinutes(0, 1, 180, 25), 1);
+  assert.equal(clampMinutes(999, 1, 60, 5), 60);
+  assert.equal(clampMinutes(Number.NaN, 1, 60, 5), 5);
+  assert.deepEqual(DEFAULT_FOCUS_PREFS, { focusMinutes: 25, breakMinutes: 5, muted: false });
 
   const store = new Map<string, string>();
   const mockLocalStorage = {
@@ -356,65 +391,95 @@ test('formats vit JSON export filenames and migrates legacy triage localStorage 
     setItem: (key: string, value: string) => {
       store.set(key, String(value));
     },
-    removeItem: (key: string) => {
-      store.delete(key);
-    },
-    clear: () => {
-      store.clear();
-    },
   };
-
-  const legacyWorkspaces = [
-    {
-      id: 'ws-custom',
-      name: 'Client Ops',
-      order: 0,
-      createdAt: '2026-11-01T10:00:00.000Z',
-      updatedAt: '2026-11-01T10:00:00.000Z',
-    },
-  ];
-  const legacyTasks = [
-    {
-      id: 'tsk-legacy-1',
-      workspaceId: 'ws-custom',
-      title: 'Preserve existing sandbox task across rename',
-      notes: '',
-      bucket: 'active',
-      priority: 1,
-      area: 'ops',
-      order: 0,
-      createdAt: '2026-11-01T10:00:00.000Z',
-      updatedAt: '2026-11-01T10:00:00.000Z',
-    },
-  ];
-
-  store.set(LEGACY_WORKSPACES_STORAGE_KEY, JSON.stringify(legacyWorkspaces));
-  store.set(LEGACY_ACTIVE_WORKSPACE_STORAGE_KEY, 'ws-custom');
-  store.set(LEGACY_TASKS_STORAGE_KEY, JSON.stringify(legacyTasks));
-
   const originalWindow = (globalThis as { window?: unknown }).window;
   (globalThis as { window?: unknown }).window = { localStorage: mockLocalStorage };
-
   try {
-    const workspaces = loadStoredWorkspaces();
-    assert.equal(workspaces.length, 1);
-    assert.equal(workspaces[0].id, 'ws-custom');
-    assert.equal(workspaces[0].name, 'Client Ops');
-    assert.ok(store.has(WORKSPACES_STORAGE_KEY));
-
-    const activeWsId = loadStoredActiveWorkspaceId(workspaces);
-    assert.equal(activeWsId, 'ws-custom');
-    assert.equal(store.get(ACTIVE_WORKSPACE_STORAGE_KEY), 'ws-custom');
-
-    const tasks = loadStoredTasks('ws-custom');
-    assert.equal(tasks.length, 1);
-    assert.equal(tasks[0].id, 'tsk-legacy-1');
-    assert.ok(store.has(TASKS_STORAGE_KEY));
+    assert.deepEqual(loadFocusPrefs(), DEFAULT_FOCUS_PREFS);
+    saveFocusPrefs({ focusMinutes: 45, breakMinutes: 10, muted: true });
+    assert.deepEqual(loadFocusPrefs(), { focusMinutes: 45, breakMinutes: 10, muted: true });
   } finally {
     if (originalWindow === undefined) {
       delete (globalThis as { window?: unknown }).window;
     } else {
       (globalThis as { window?: unknown }).window = originalWindow;
+    }
+  }
+});
+
+test('formats Kachow JSON export filenames and migrates legacy vit & triage localStorage keys without data loss', () => {
+  assert.equal(
+    getExportFilename(new Date('2026-11-30T15:00:00.000Z')),
+    'kachow-export-2026-11-30.json'
+  );
+
+  for (let legacyIdx = 0; legacyIdx < LEGACY_WORKSPACES_STORAGE_KEYS.length; legacyIdx += 1) {
+    const store = new Map<string, string>();
+    const mockLocalStorage = {
+      getItem: (key: string) => (store.has(key) ? store.get(key)! : null),
+      setItem: (key: string, value: string) => {
+        store.set(key, String(value));
+      },
+      removeItem: (key: string) => {
+        store.delete(key);
+      },
+      clear: () => {
+        store.clear();
+      },
+    };
+
+    const legacyWorkspaces = [
+      {
+        id: 'ws-custom',
+        name: 'Client Ops',
+        order: 0,
+        createdAt: '2026-11-01T10:00:00.000Z',
+        updatedAt: '2026-11-01T10:00:00.000Z',
+      },
+    ];
+    const legacyTasks = [
+      {
+        id: 'tsk-legacy-1',
+        workspaceId: 'ws-custom',
+        title: 'Preserve existing sandbox task across rename',
+        notes: '',
+        bucket: 'active',
+        priority: 1,
+        area: 'ops',
+        order: 0,
+        createdAt: '2026-11-01T10:00:00.000Z',
+        updatedAt: '2026-11-01T10:00:00.000Z',
+      },
+    ];
+
+    store.set(LEGACY_WORKSPACES_STORAGE_KEYS[legacyIdx], JSON.stringify(legacyWorkspaces));
+    store.set(LEGACY_ACTIVE_WORKSPACE_STORAGE_KEYS[legacyIdx], 'ws-custom');
+    store.set(LEGACY_TASKS_STORAGE_KEYS[legacyIdx], JSON.stringify(legacyTasks));
+
+    const originalWindow = (globalThis as { window?: unknown }).window;
+    (globalThis as { window?: unknown }).window = { localStorage: mockLocalStorage };
+
+    try {
+      const workspaces = loadStoredWorkspaces();
+      assert.equal(workspaces.length, 1);
+      assert.equal(workspaces[0].id, 'ws-custom');
+      assert.equal(workspaces[0].name, 'Client Ops');
+      assert.ok(store.has(WORKSPACES_STORAGE_KEY));
+
+      const activeWsId = loadStoredActiveWorkspaceId(workspaces);
+      assert.equal(activeWsId, 'ws-custom');
+      assert.equal(store.get(ACTIVE_WORKSPACE_STORAGE_KEY), 'ws-custom');
+
+      const tasks = loadStoredTasks('ws-custom');
+      assert.equal(tasks.length, 1);
+      assert.equal(tasks[0].id, 'tsk-legacy-1');
+      assert.ok(store.has(TASKS_STORAGE_KEY));
+    } finally {
+      if (originalWindow === undefined) {
+        delete (globalThis as { window?: unknown }).window;
+      } else {
+        (globalThis as { window?: unknown }).window = originalWindow;
+      }
     }
   }
 });
