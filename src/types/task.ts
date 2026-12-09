@@ -67,4 +67,5 @@ export type ParsedVimCommand =
   | { type: 'ws-move-task'; query: string }
   | { type: 'focus' }
   | { type: 'access' }
+  | { type: 'export' }
   | { type: 'error'; message: string };

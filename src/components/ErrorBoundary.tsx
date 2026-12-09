@@ -45,6 +45,7 @@ export class ErrorBoundary extends React.Component<
             </p>
             <button
               type="button"
+              title="Reload Kachow workspace"
               onClick={() => window.location.reload()}
               className="mt-5 rounded-md bg-[#E5A93C] px-4 py-2 text-xs font-semibold text-[#111317] hover:bg-[#EDB857]"
             >

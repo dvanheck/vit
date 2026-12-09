@@ -83,7 +83,7 @@ export function FocusBar({ timer, task, onCompleteTask }: FocusModeProps) {
           <button
             type="button"
             onClick={timer.toggleRunning}
-            title={timer.running ? 'Pause timer' : 'Resume timer'}
+            title={timer.running ? 'Pause timer (t)' : 'Resume timer (t)'}
             aria-label={timer.running ? 'Pause timer' : 'Resume timer'}
             className="flex h-7 items-center gap-1 rounded border border-[#283142] bg-[#161C27] px-2.5 font-mono text-[11px] font-medium text-[#F1F4F8] transition-colors hover:border-[#3B475C] hover:text-[#E5A93C] whitespace-nowrap"
           >
@@ -94,7 +94,7 @@ export function FocusBar({ timer, task, onCompleteTask }: FocusModeProps) {
           <button
             type="button"
             onClick={() => timer.switchPhase(isBreak ? 'focus' : 'break', true)}
-            title={isBreak ? 'Switch to Focus timer' : 'Take a Break'}
+            title={isBreak ? 'Switch to Focus timer (Shift+B)' : 'Take a Break (Shift+B)'}
             className="rounded border border-[#252C38] bg-[#13171F] px-2 py-1 font-mono text-[11px] text-[#9BA4B5] transition-colors hover:border-[#394356] hover:text-[#F4F6F9] whitespace-nowrap"
           >
             {isBreak ? 'Focus' : 'Break'}
@@ -103,7 +103,7 @@ export function FocusBar({ timer, task, onCompleteTask }: FocusModeProps) {
           <button
             type="button"
             onClick={timer.toggleMuted}
-            title={timer.muted ? 'Unmute alarm chime' : 'Mute alarm chime'}
+            title={timer.muted ? 'Unmute alarm chime (m)' : 'Mute alarm chime (m)'}
             aria-label={timer.muted ? 'Unmute alarm chime' : 'Mute alarm chime'}
             className="flex h-7 w-7 items-center justify-center rounded border border-[#252C38] bg-[#13171F] text-[#9BA4B5] transition-colors hover:border-[#394356] hover:text-[#F4F6F9]"
           >
@@ -117,7 +117,7 @@ export function FocusBar({ timer, task, onCompleteTask }: FocusModeProps) {
                 onCompleteTask(task.id);
                 timer.endSession();
               }}
-              title="Mark focused task complete & end focus session"
+              title="Mark focused task complete & end focus session (expand with Shift+F, then c)"
               className="flex h-7 items-center gap-1 rounded border border-[#214536] bg-[#10241C] px-2 font-mono text-[11px] font-medium text-[#34D399] transition-colors hover:bg-[#153125] whitespace-nowrap"
             >
               <CheckCircle2 className="h-3 w-3" />
@@ -128,7 +128,7 @@ export function FocusBar({ timer, task, onCompleteTask }: FocusModeProps) {
           <button
             type="button"
             onClick={timer.expandToModal}
-            title="Expand Focus View"
+            title="Expand Focus View (Shift+F)"
             aria-label="Expand Focus View"
             className="flex h-7 w-7 items-center justify-center rounded border border-[#252C38] bg-[#13171F] text-[#9BA4B5] transition-colors hover:border-[#394356] hover:text-[#F4F6F9]"
           >
@@ -138,7 +138,7 @@ export function FocusBar({ timer, task, onCompleteTask }: FocusModeProps) {
           <button
             type="button"
             onClick={timer.endSession}
-            title="End focus session"
+            title="End focus session (q)"
             aria-label="End focus session"
             className="flex h-7 w-7 items-center justify-center rounded text-[#7D8799] transition-colors hover:bg-[#1B212C] hover:text-[#F4F6F9]"
           >
@@ -157,23 +157,53 @@ export function FocusBar({ timer, task, onCompleteTask }: FocusModeProps) {
 export function FocusModal({ timer, task, onCompleteTask }: FocusModeProps) {
   const isOpen = timer.view === 'modal' && Boolean(task);
 
-  // Local Focus modal shortcuts: Space toggles timer, m toggles mute (when not typing in minute inputs)
+  // Full keyboard controls for Focus Mode (when not typing in minute inputs)
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen || !task) return;
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
       const target = e.target as HTMLElement | null;
-      if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) return;
+      if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          target.blur();
+        }
+        return;
+      }
+      const key = e.key.toLowerCase();
       if (e.key === ' ') {
         e.preventDefault();
         timer.toggleRunning();
-      } else if (e.key.toLowerCase() === 'm') {
+      } else if (key === 'm') {
         e.preventDefault();
         timer.toggleMuted();
+      } else if (key === 'r') {
+        e.preventDefault();
+        timer.resetTimer();
+      } else if (key === '1') {
+        e.preventDefault();
+        timer.switchPhase('focus', false);
+      } else if (key === '2') {
+        e.preventDefault();
+        timer.switchPhase('break', false);
+      } else if (key === 'b') {
+        e.preventDefault();
+        timer.switchPhase(timer.phase === 'break' ? 'focus' : 'break', false);
+      } else if (key === 't') {
+        e.preventDefault();
+        timer.testChime();
+      } else if (key === 'c' && task.bucket !== 'completed') {
+        e.preventDefault();
+        onCompleteTask(task.id);
+        timer.endSession();
+      } else if (key === 'q') {
+        e.preventDefault();
+        timer.endSession();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isOpen, timer]);
+  }, [isOpen, onCompleteTask, task, timer]);
 
   if (!task) return null;
 
@@ -223,6 +253,7 @@ export function FocusModal({ timer, task, onCompleteTask }: FocusModeProps) {
           <button
             type="button"
             aria-pressed={!isBreak}
+            title="Switch to Focus timer (1 · or b to toggle)"
             onClick={() => timer.switchPhase('focus', false)}
             className={`flex items-center justify-center gap-1.5 rounded py-1.5 font-mono text-xs font-medium transition-colors whitespace-nowrap ${
               !isBreak
@@ -236,6 +267,7 @@ export function FocusModal({ timer, task, onCompleteTask }: FocusModeProps) {
           <button
             type="button"
             aria-pressed={isBreak}
+            title="Switch to Break timer (2 · or b to toggle)"
             onClick={() => timer.switchPhase('break', false)}
             className={`flex items-center justify-center gap-1.5 rounded py-1.5 font-mono text-xs font-medium transition-colors whitespace-nowrap ${
               isBreak
@@ -319,7 +351,7 @@ export function FocusModal({ timer, task, onCompleteTask }: FocusModeProps) {
           <button
             type="button"
             onClick={timer.resetTimer}
-            title="Reset current timer"
+            title="Reset current timer (r)"
             className="flex items-center gap-1.5 rounded-md border border-[#262D3B] bg-[#141922] px-3.5 py-2.5 text-xs font-medium text-[#C5CEDD] transition-colors hover:border-[#394356] hover:text-[#F4F6F9] whitespace-nowrap"
           >
             <RotateCcw className="h-3.5 w-3.5" />
@@ -362,6 +394,7 @@ export function FocusModal({ timer, task, onCompleteTask }: FocusModeProps) {
               min={1}
               max={180}
               value={timer.focusMinutes}
+              title="Custom focus duration (1–180 min · Enter to apply)"
               onChange={(e) => {
                 const parsed = Number.parseInt(e.target.value, 10);
                 if (!Number.isNaN(parsed)) timer.setFocusMinutes(parsed);
@@ -383,6 +416,7 @@ export function FocusModal({ timer, task, onCompleteTask }: FocusModeProps) {
               min={1}
               max={60}
               value={timer.breakMinutes}
+              title="Custom break duration (1–60 min · Enter to apply)"
               onChange={(e) => {
                 const parsed = Number.parseInt(e.target.value, 10);
                 if (!Number.isNaN(parsed)) timer.setBreakMinutes(parsed);
@@ -397,7 +431,7 @@ export function FocusModal({ timer, task, onCompleteTask }: FocusModeProps) {
           <button
             type="button"
             onClick={timer.testChime}
-            title="Preview the completion chime sound"
+            title="Preview the completion chime sound (t)"
             className="font-mono text-[11px] text-[#7F899C] transition-colors hover:text-[#E5A93C] whitespace-nowrap"
           >
             Test chime
@@ -411,7 +445,7 @@ export function FocusModal({ timer, task, onCompleteTask }: FocusModeProps) {
                   onCompleteTask(task.id);
                   timer.endSession();
                 }}
-                title="Mark task done and exit Focus Mode"
+                title="Mark task done and exit Focus Mode (c)"
                 className="flex items-center gap-1.5 rounded-md border border-[#214536] bg-[#10241C] px-3 py-1.5 text-xs font-medium text-[#34D399] transition-colors hover:bg-[#153125] whitespace-nowrap"
               >
                 <CheckCircle2 className="h-3.5 w-3.5" />
@@ -421,12 +455,16 @@ export function FocusModal({ timer, task, onCompleteTask }: FocusModeProps) {
             <button
               type="button"
               onClick={timer.endSession}
-              title="Stop timer and close Focus Mode"
+              title="Stop timer and close Focus Mode (q)"
               className="rounded-md px-3 py-1.5 text-xs font-medium text-[#8E98AB] transition-colors hover:bg-[#1B212C] hover:text-[#F4F6F9] whitespace-nowrap"
             >
               End session
             </button>
           </div>
+        </div>
+
+        <div className="mt-3 text-center font-mono text-[10.5px] text-[#667084]">
+          Space play/pause · 1/2/b phase · r reset · m mute · t chime · c done · Esc minimize · q end
         </div>
       </div>
     </ModalDialog>

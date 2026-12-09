@@ -21,17 +21,26 @@ interface UseKeyboardShortcutsOptions {
   selectedTaskId: string | null;
   priorityFilter: TaskPriority | 'all';
   searchQuery: string;
+  focusActive: boolean;
+  canOpenAccessManager: boolean;
   setWorkspace: React.Dispatch<React.SetStateAction<WorkspaceState>>;
   applyWorkspaceMutation: (updater: (prev: WorkspaceState) => WorkspaceState) => void;
   openQuickAdd: (position: 'top' | 'bottom', asIdea?: boolean) => void;
   openTaskModal: () => void;
   startFocusOnSelected: () => void;
+  expandOrStartFocus: () => void;
+  toggleFocusRunning: () => void;
+  toggleFocusMuted: () => void;
+  toggleFocusPhase: () => void;
+  endFocusSession: () => void;
   openObeModal: (taskId: string) => void;
   openWorkspaceModal: () => void;
+  openAccessManager: () => void;
   openKeymap: () => void;
   openCommandMode: () => void;
   focusSearch: () => void;
   toggleRelativeNumbers: () => void;
+  cyclePriorityFilter: () => void;
 }
 
 /**
@@ -45,17 +54,26 @@ export function useKeyboardShortcuts({
   selectedTaskId,
   priorityFilter,
   searchQuery,
+  focusActive,
+  canOpenAccessManager,
   setWorkspace,
   applyWorkspaceMutation,
   openQuickAdd,
   openTaskModal,
   startFocusOnSelected,
+  expandOrStartFocus,
+  toggleFocusRunning,
+  toggleFocusMuted,
+  toggleFocusPhase,
+  endFocusSession,
   openObeModal,
   openWorkspaceModal,
+  openAccessManager,
   openKeymap,
   openCommandMode,
   focusSearch,
   toggleRelativeNumbers,
+  cyclePriorityFilter,
 }: UseKeyboardShortcutsOptions) {
   const [pendingChord, setPendingChord] = useState<'' | 'g' | 'd'>('');
   const chordTimeoutRef = useRef<number | null>(null);
@@ -152,7 +170,7 @@ export function useKeyboardShortcuts({
         }
       }
 
-      if ((event.shiftKey || event.altKey) && (key === 'ArrowUp' || key === 'ArrowDown')) {
+      if (event.shiftKey && (key === 'ArrowUp' || key === 'ArrowDown')) {
         event.preventDefault();
         reorderSelected(key === 'ArrowUp' ? 'up' : 'down');
         return;
@@ -250,6 +268,44 @@ export function useKeyboardShortcuts({
             startFocusOnSelected();
           }
           break;
+        case 'F':
+          event.preventDefault();
+          expandOrStartFocus();
+          break;
+        case 't':
+          if (focusActive) {
+            event.preventDefault();
+            toggleFocusRunning();
+          }
+          break;
+        case 'm':
+          if (focusActive) {
+            event.preventDefault();
+            toggleFocusMuted();
+          }
+          break;
+        case 'B':
+          if (focusActive) {
+            event.preventDefault();
+            toggleFocusPhase();
+          }
+          break;
+        case 'q':
+          if (focusActive) {
+            event.preventDefault();
+            endFocusSession();
+          }
+          break;
+        case 'A':
+          if (canOpenAccessManager) {
+            event.preventDefault();
+            openAccessManager();
+          }
+          break;
+        case 'v':
+          event.preventDefault();
+          cyclePriorityFilter();
+          break;
         case 'b':
           event.preventDefault();
           applyWorkspaceMutation((prev) =>
@@ -326,10 +382,16 @@ export function useKeyboardShortcuts({
   }, [
     applyWorkspaceMutation,
     armChord,
+    canOpenAccessManager,
     clearPendingChord,
     commandMode,
+    cyclePriorityFilter,
     enabled,
+    endFocusSession,
+    expandOrStartFocus,
+    focusActive,
     focusSearch,
+    openAccessManager,
     openCommandMode,
     openKeymap,
     openObeModal,
@@ -343,6 +405,9 @@ export function useKeyboardShortcuts({
     selectedTaskId,
     setWorkspace,
     startFocusOnSelected,
+    toggleFocusMuted,
+    toggleFocusPhase,
+    toggleFocusRunning,
     toggleRelativeNumbers,
   ]);
 

@@ -104,10 +104,11 @@ export function QuickAddBar({
                 submitForm();
               }
             }}
+            title="Enter to save · Shift+Enter for newline · !1/!2/!3 priority · #area tag · Esc cancel"
             placeholder={
               captureIdeaMode
                 ? `Park a thought in Ideas (Shift+Enter for newline · stays in ${currentBufferLabel || 'current buffer'})...`
-                : `Add to ${BUCKET_META[bucket].shortLabel} (!1 !2 !3, #area · Shift+Enter for multiline)...`
+                : `Add to ${BUCKET_META[bucket].shortLabel} (!1 !2 !3, #area · Shift+Enter for newline)...`
             }
             className="w-full resize-none bg-transparent text-[14.5px] leading-snug text-[#F4F6F9] placeholder-[#6C7689] focus:outline-none"
           />
@@ -117,6 +118,15 @@ export function QuickAddBar({
           <div
             role="group"
             aria-label="New task priority"
+            onKeyDown={(e) => {
+              if (e.key === 'ArrowRight') {
+                e.preventDefault();
+                setPriority((prev) => ((prev % 3) + 1) as TaskPriority);
+              } else if (e.key === 'ArrowLeft') {
+                e.preventDefault();
+                setPriority((prev) => (prev === 1 ? 3 : ((prev - 1) as TaskPriority)));
+              }
+            }}
             className="flex items-center gap-0.5 rounded border border-[#242B37] bg-[#0D1015] p-0.5"
           >
             {([1, 2, 3] as TaskPriority[]).map((p) => (
@@ -126,7 +136,7 @@ export function QuickAddBar({
                 aria-pressed={priority === p}
                 title={`Set priority P${p} (or type !${p} inline)`}
                 onClick={() => setPriority(p)}
-                className={`rounded px-2 py-1 font-mono text-[11px] transition-colors whitespace-nowrap ${
+                className={`rounded px-2 py-1 font-mono text-[11px] transition-colors whitespace-nowrap focus-visible:outline-2 focus-visible:outline-[#E5A93C] ${
                   priority === p
                     ? p === 1
                       ? 'bg-[#2B2214] text-[#F2A93B]'

@@ -48,7 +48,38 @@ export function ObePromptModal({ task, onConfirm, onCancel }: ObePromptModalProp
       closeTitle="Cancel (Esc)"
       icon={<ArchiveX className="h-4 w-4 text-[#E5A93C]" />}
     >
-      <form onSubmit={handleSubmit} className="px-5 py-4">
+      <form
+        onSubmit={handleSubmit}
+        onKeyDown={(e) => {
+          if (e.metaKey || e.ctrlKey || e.altKey) return;
+          const isEmptyOrPreset =
+            reason.trim() === '' || PRESET_REASONS.includes(reason.trim());
+
+          if (isEmptyOrPreset && ['1', '2', '3', '4'].includes(e.key)) {
+            const preset = PRESET_REASONS[Number(e.key) - 1];
+            if (preset) {
+              e.preventDefault();
+              setReason(preset);
+              inputRef.current?.focus();
+            }
+            return;
+          }
+
+          if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+            e.preventDefault();
+            const currentIdx = PRESET_REASONS.indexOf(reason.trim());
+            const nextIdx =
+              e.key === 'ArrowDown'
+                ? (currentIdx + 1) % PRESET_REASONS.length
+                : currentIdx <= 0
+                  ? PRESET_REASONS.length - 1
+                  : currentIdx - 1;
+            setReason(PRESET_REASONS[nextIdx]);
+            inputRef.current?.focus();
+          }
+        }}
+        className="px-5 py-4"
+      >
         <p className="text-xs text-[#8E98AB]">Archiving task:</p>
         <p className="mt-1 whitespace-pre-wrap break-words text-sm font-medium text-[#EAECEF]">
           {task.title}
@@ -68,19 +99,31 @@ export function ObePromptModal({ task, onConfirm, onCancel }: ObePromptModalProp
             maxLength={LIMITS.OBE_REASON_MAX}
             value={reason}
             onChange={(e) => setReason(e.target.value)}
+            title="Enter OBE reason · press 1–4 or ↑/↓ for presets · Enter confirm · Esc cancel"
             placeholder="e.g. Superseded by RFC-42 or vendor deprecation..."
             className="w-full rounded-md border border-[#272F3D] bg-[#0B0D10] px-3 py-2 text-sm text-[#F4F6F9] placeholder-[#656F82] focus:border-[#E5A93C] focus:outline-none"
           />
         </div>
 
         <div className="mt-3 flex flex-wrap gap-1.5">
-          {PRESET_REASONS.map((preset) => (
+          {PRESET_REASONS.map((preset, idx) => (
             <button
               key={preset}
               type="button"
-              onClick={() => setReason(preset)}
-              className="rounded border border-[#242B37] bg-[#161B23] px-2.5 py-1 text-[11.5px] text-[#9BA4B5] transition-colors hover:border-[#394356] hover:text-[#F1F4F8] whitespace-nowrap"
+              title={`Use "${preset}" (press ${idx + 1} or ↑/↓)`}
+              onClick={() => {
+                setReason(preset);
+                inputRef.current?.focus();
+              }}
+              className={`rounded border px-2.5 py-1 text-[11.5px] transition-colors whitespace-nowrap ${
+                reason.trim() === preset
+                  ? 'border-[#E5A93C]/60 bg-[#241E12] text-[#F4F6F9]'
+                  : 'border-[#242B37] bg-[#161B23] text-[#9BA4B5] hover:border-[#394356] hover:text-[#F1F4F8]'
+              }`}
             >
+              <span aria-hidden="true" className="mr-1 font-mono text-[10.5px] text-[#667084]">
+                {idx + 1}
+              </span>
               {preset}
             </button>
           ))}
@@ -88,7 +131,7 @@ export function ObePromptModal({ task, onConfirm, onCancel }: ObePromptModalProp
 
         <div className="mt-5 flex items-center justify-between border-t border-[#1D232E] pt-3.5">
           <span className="font-mono text-[11px] text-[#6E788B]">
-            Enter to confirm · Esc to cancel
+            1–4 / ↑↓ preset · Enter confirm · Esc cancel
           </span>
           <div className="flex items-center gap-2">
             <button

@@ -326,6 +326,7 @@ test('Vim command parser handles core commands, ideas capture, workspace command
   assert.deepEqual(parseVimCommand(':timer'), { type: 'focus' });
   assert.deepEqual(parseVimCommand(':access'), { type: 'access' });
   assert.deepEqual(parseVimCommand(':allowlist'), { type: 'access' });
+  assert.deepEqual(parseVimCommand(':export'), { type: 'export' });
   assert.equal(parseVimCommand(':unknowncmd').type, 'error');
 });
 

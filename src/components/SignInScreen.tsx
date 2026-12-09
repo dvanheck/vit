@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { Layers, Lightbulb, Lock, LogOut, ShieldAlert, Timer } from 'lucide-react';
 import { BrandMark } from './BrandMark';
 
@@ -19,6 +19,40 @@ export function SignInScreen({
   onSignOut,
   onContinueLocal,
 }: SignInScreenProps) {
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target instanceof HTMLInputElement ||
+        target instanceof HTMLTextAreaElement ||
+        target?.isContentEditable
+      ) {
+        return;
+      }
+
+      const key = e.key.toLowerCase();
+      if (key === 'l') {
+        e.preventDefault();
+        onContinueLocal();
+        return;
+      }
+      if (deniedEmail) {
+        if (key === 's' && onSignOut) {
+          e.preventDefault();
+          onSignOut();
+        }
+        return;
+      }
+      if (e.key === 'Enter' && !(target instanceof HTMLButtonElement) && !loading) {
+        e.preventDefault();
+        onSignInGoogle();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [deniedEmail, loading, onContinueLocal, onSignInGoogle, onSignOut]);
+
   return (
     <div className="flex min-h-dvh flex-col bg-[#0B0D10] text-[#E6EAF0]">
       <header className="flex h-14 items-center justify-between border-b border-[#1A1F28] px-6">
@@ -26,6 +60,7 @@ export function SignInScreen({
         <button
           type="button"
           onClick={onContinueLocal}
+          title="Use Kachow locally in this browser without signing in (l)"
           className="text-xs text-[#8E98AB] transition-colors hover:text-[#E6EAF0] whitespace-nowrap"
         >
           Local sandbox
@@ -106,6 +141,7 @@ export function SignInScreen({
                       <button
                         type="button"
                         onClick={onSignOut}
+                        title="Sign out and choose another Google account (s)"
                         className="flex w-full items-center justify-center gap-2 rounded-md border border-[#2D3545] bg-[#161C26] px-4 py-2.5 text-xs font-semibold text-[#F4F6F9] transition-colors hover:border-[#3E485D] hover:bg-[#1C2330]"
                       >
                         <LogOut className="h-3.5 w-3.5" />
@@ -116,6 +152,7 @@ export function SignInScreen({
                     <button
                       type="button"
                       onClick={onContinueLocal}
+                      title="Continue offline using browser storage only (l)"
                       className="w-full rounded-md bg-[#E5A93C] px-4 py-2.5 text-xs font-semibold text-[#111317] transition-colors hover:bg-[#EDB857]"
                     >
                       Continue in Local Sandbox
@@ -137,6 +174,7 @@ export function SignInScreen({
                     type="button"
                     disabled={loading}
                     onClick={onSignInGoogle}
+                    title="Sign in with an approved Google account (Enter)"
                     className="mt-6 flex w-full items-center justify-center gap-2.5 rounded-md bg-[#E5A93C] px-4 py-2.5 text-sm font-semibold text-[#111317] transition-colors hover:bg-[#EDB857] disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E5A93C]"
                   >
                     <svg
@@ -163,6 +201,7 @@ export function SignInScreen({
                     <button
                       type="button"
                       onClick={onContinueLocal}
+                      title="Use Kachow locally in this browser without an account (l)"
                       className="w-full rounded-md border border-[#262D3B] bg-[#141922] px-4 py-2 text-xs font-medium text-[#B7C0D0] transition-colors hover:border-[#394356] hover:text-[#F4F6F9]"
                     >
                       Continue in Local Sandbox (browser only)

@@ -67,6 +67,7 @@ export function PWAInstallButton() {
             <div className="pt-2">
               <button
                 type="button"
+                title="Close install guide (Esc)"
                 onClick={() => setShowIOSGuide(false)}
                 className="w-full rounded-md bg-[#E5A93C] py-2 text-xs font-semibold text-[#111317] transition-colors hover:bg-[#EDB857]"
               >

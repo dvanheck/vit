@@ -32,6 +32,8 @@ const COMMAND_SUGGESTIONS = [
   ':sort priority',
   ':clear-obe',
   ':focus',
+  ':access',
+  ':export',
   ':undo',
   ':help',
 ];
@@ -116,7 +118,8 @@ export function CommandBar({
                   onCommandTextChange(matchingSuggestion.slice(1));
                 }
               }}
-              placeholder="ws <name> | new <task> | idea <thought> | focus | obe [reason]"
+              placeholder="ws <name> | new <task> | idea <thought> | focus | export | access"
+              title="Run a Vim command · Tab autocompletes · Enter runs · Esc cancels"
               className="w-full bg-transparent text-xs text-[#F4F6F9] placeholder-[#616B7D] focus:outline-none"
             />
           </form>

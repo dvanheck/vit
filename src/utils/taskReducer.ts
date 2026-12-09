@@ -1133,6 +1133,8 @@ export function parseVimCommand(rawInput: string): ParsedVimCommand {
     case 'access':
     case 'allowlist':
       return { type: 'access' };
+    case 'export':
+      return { type: 'export' };
     case 'help':
     case 'h':
     case '?':

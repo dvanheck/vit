@@ -250,6 +250,14 @@ export default function App() {
         }
         return;
       }
+      if (parsed.type === 'export') {
+        exportTasksJson(workspace.tasks, workspace.workspaces);
+        setWorkspace((prev) => ({
+          ...prev,
+          lastMessage: `Exported ${prev.tasks.length} tasks across ${prev.workspaces.length} workspaces`,
+        }));
+        return;
+      }
 
       applyWorkspaceMutation((prev) => {
         switch (parsed.type) {
@@ -338,6 +346,8 @@ export default function App() {
       isAdmin,
       setWorkspace,
       workspace.selectedTaskId,
+      workspace.tasks,
+      workspace.workspaces,
     ]
   );
 
@@ -349,6 +359,8 @@ export default function App() {
     selectedTaskId: workspace.selectedTaskId,
     priorityFilter: workspace.priorityFilter,
     searchQuery: workspace.searchQuery,
+    focusActive: focusTimer.view === 'bar' && Boolean(focusedTask),
+    canOpenAccessManager: isAdmin && accountSummary.mode === 'cloud',
     setWorkspace,
     applyWorkspaceMutation,
     openQuickAdd,
@@ -358,8 +370,22 @@ export default function App() {
         focusTimer.startFocusForTask(workspace.selectedTaskId);
       }
     },
+    expandOrStartFocus: () => {
+      if (focusTimer.view === 'bar' && focusedTask) {
+        focusTimer.expandToModal();
+      } else if (workspace.selectedTaskId) {
+        focusTimer.startFocusForTask(workspace.selectedTaskId);
+      }
+    },
+    toggleFocusRunning: focusTimer.toggleRunning,
+    toggleFocusMuted: focusTimer.toggleMuted,
+    toggleFocusPhase: () => {
+      focusTimer.switchPhase(focusTimer.phase === 'break' ? 'focus' : 'break', true);
+    },
+    endFocusSession: focusTimer.endSession,
     openObeModal: (taskId) => setObeTargetId(taskId),
     openWorkspaceModal: () => setWorkspaceModalOpen(true),
+    openAccessManager: () => setAccessModalOpen(true),
     openKeymap: () => setKeymapOpen(true),
     openCommandMode: () => {
       setCommandText('');
@@ -376,6 +402,18 @@ export default function App() {
             : 'Switched to absolute queue ranks',
         }));
         return next;
+      });
+    },
+    cyclePriorityFilter: () => {
+      setWorkspace((prev) => {
+        const order: Array<'all' | 1 | 2 | 3> = ['all', 1, 2, 3];
+        const nextFilter = order[(order.indexOf(prev.priorityFilter) + 1) % order.length];
+        return {
+          ...prev,
+          priorityFilter: nextFilter,
+          lastMessage:
+            nextFilter === 'all' ? 'Showing all priorities' : `Filtered to P${nextFilter}`,
+        };
       });
     },
   });
@@ -570,6 +608,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setMobileNavOpen(true)}
+                title="Open navigation menu"
                 aria-label="Open navigation menu"
                 className="rounded p-1.5 text-[#9BA4B5] hover:bg-[#171C24] hover:text-[#F4F6F9] lg:hidden"
               >
@@ -955,12 +994,10 @@ export default function App() {
       {/* OBE Reason Prompt Modal */}
       <ObePromptModal
         task={obeTargetTask}
-        onConfirm={(reason) => {
-          if (obeTargetId) {
-            applyWorkspaceMutation((prev) =>
-              moveTaskToBucket(prev, obeTargetId, 'obe', { obeReason: reason })
-            );
-          }
+        onConfirm={(taskId, reason) => {
+          applyWorkspaceMutation((prev) =>
+            moveTaskToBucket(prev, taskId, 'obe', { obeReason: reason })
+          );
           setObeTargetId(null);
         }}
         onCancel={() => setObeTargetId(null)}

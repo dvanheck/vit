@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import {
   ArchiveX,
   CheckCircle2,
@@ -92,6 +92,18 @@ export function Sidebar({
   onSignInGoogle,
   onSignOut,
 }: SidebarProps) {
+  useEffect(() => {
+    if (!mobileOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onCloseMobile();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [mobileOpen, onCloseMobile]);
+
   const sidebarContent = (
     <div className="flex h-full flex-col bg-[#0E1116] text-[#E6EAF0] select-none">
       {/* Brand header */}
@@ -100,6 +112,7 @@ export function Sidebar({
         <button
           type="button"
           onClick={onCloseMobile}
+          title="Close navigation menu (Esc)"
           aria-label="Close navigation menu"
           className="rounded p-1.5 text-[#8A94A6] hover:bg-[#181D26] hover:text-[#E6EAF0] lg:hidden"
         >
@@ -313,8 +326,8 @@ export function Sidebar({
                   aria-pressed={selected}
                   title={
                     level === 'all'
-                      ? 'Show all priorities (Esc clears filters)'
-                      : `Filter queue to P${level} tasks`
+                      ? 'Show all priorities (v to cycle · Esc clears)'
+                      : `Filter queue to P${level} tasks (v to cycle · Esc clears)`
                   }
                   onClick={() => onSelectPriorityFilter(level)}
                   className={`rounded py-1.5 font-mono text-xs font-medium transition-colors duration-150 whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#E5A93C] ${
@@ -354,7 +367,7 @@ export function Sidebar({
               <button
                 type="button"
                 onClick={onSignOut}
-                title="Sign out"
+                title="Sign out of Google account"
                 aria-label="Sign out of Google account"
                 className="shrink-0 rounded p-1.5 text-[#8A94A6] transition-colors hover:bg-[#191F2A] hover:text-[#F4F6F9]"
               >
@@ -388,7 +401,7 @@ export function Sidebar({
           <button
             type="button"
             data-testid="open-access-manager-btn"
-            title="Manage approved Gmail accounts (:access)"
+            title="Manage approved Gmail accounts (Shift+A · :access)"
             onClick={() => {
               onOpenAccessManager();
               onCloseMobile();
@@ -399,7 +412,7 @@ export function Sidebar({
               <ShieldCheck className="h-3.5 w-3.5 text-[#E5A93C]" />
               <span>Access allowlist</span>
             </span>
-            <span className="font-mono text-[10.5px] text-[#7A8496]">Admin</span>
+            <span className="font-mono text-[10.5px] text-[#7A8496]">Shift+A</span>
           </button>
         )}
 
@@ -421,7 +434,7 @@ export function Sidebar({
         <div className="flex items-center gap-1">
           <button
             type="button"
-            title="Export all workspaces and tasks as JSON"
+            title="Export all workspaces and tasks as JSON (:export)"
             onClick={onExportJson}
             className="flex flex-1 items-center justify-center gap-1.5 rounded-md px-2 py-1.5 text-xs text-[#8A94A6] transition-colors hover:bg-[#161B23] hover:text-[#E6EAF0] whitespace-nowrap focus-visible:outline-2 focus-visible:outline-[#E5A93C]"
           >
