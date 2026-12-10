@@ -33,6 +33,7 @@ export function WorkspaceModal({
   const [createError, setCreateError] = useState('');
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingName, setEditingName] = useState('');
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const filterInputRef = useRef<HTMLInputElement>(null);
   const newNameInputRef = useRef<HTMLInputElement>(null);
 
@@ -48,6 +49,7 @@ export function WorkspaceModal({
     setNewName('');
     setCreateError('');
     setEditingId(null);
+    setConfirmDeleteId(null);
     const activeIdx = workspaces.findIndex((w) => w.id === activeWorkspaceId);
     setHighlightedIdx(activeIdx >= 0 ? activeIdx : 0);
     window.setTimeout(() => {
@@ -62,13 +64,18 @@ export function WorkspaceModal({
   }, [filteredWorkspaces.length]);
 
   const handleEscape = useCallback(() => {
+    if (confirmDeleteId) {
+      setConfirmDeleteId(null);
+      filterInputRef.current?.focus();
+      return true;
+    }
     if (editingId) {
       setEditingId(null);
       filterInputRef.current?.focus();
       return true;
     }
     return false;
-  }, [editingId]);
+  }, [confirmDeleteId, editingId]);
 
   const handleCreateSubmit = (raw: string) => {
     const trimmed = raw.trim();
@@ -91,6 +98,7 @@ export function WorkspaceModal({
       const chosen = filteredWorkspaces[highlightedIdx];
       if (chosen) {
         e.preventDefault();
+        setConfirmDeleteId(null);
         setEditingId(chosen.id);
         setEditingName(chosen.name);
       }
@@ -100,7 +108,8 @@ export function WorkspaceModal({
       const chosen = filteredWorkspaces[highlightedIdx];
       if (chosen && workspaces.length > 1) {
         e.preventDefault();
-        onDelete(chosen.id);
+        setEditingId(null);
+        setConfirmDeleteId(chosen.id);
       }
       return;
     }
@@ -185,6 +194,7 @@ export function WorkspaceModal({
             onChange={(e) => {
               setQuery(e.target.value);
               setHighlightedIdx(0);
+              if (confirmDeleteId) setConfirmDeleteId(null);
             }}
             onKeyDown={handleFilterKeyDown}
             title="Filter workspaces (↑/↓ select · 1–9 jump · F2 rename · Shift+Backspace delete · Enter switch or create)"
@@ -217,18 +227,74 @@ export function WorkspaceModal({
               const isHighlighted = idx === highlightedIdx;
               const counts = taskCounts[ws.id] ?? { active: 0, total: 0 };
               const isEditing = editingId === ws.id;
+              const isConfirmingDelete = confirmDeleteId === ws.id;
 
               return (
                 <li
                   key={ws.id}
                   onMouseEnter={() => setHighlightedIdx(idx)}
                   className={`group flex items-center justify-between gap-2 rounded-md border px-2.5 py-2 transition-colors ${
-                    isHighlighted
-                      ? 'border-[#2D3647] bg-[#171D27] text-[#F4F6F9]'
-                      : 'border-transparent text-[#B4BDCB] hover:bg-[#141922]'
+                    isConfirmingDelete
+                      ? 'border-[#54262C] bg-[#1E1215] text-[#F4F6F9]'
+                      : isHighlighted
+                        ? 'border-[#2D3647] bg-[#171D27] text-[#F4F6F9]'
+                        : 'border-transparent text-[#B4BDCB] hover:bg-[#141922]'
                   }`}
                 >
-                  {isEditing ? (
+                  {isConfirmingDelete ? (
+                    <div
+                      role="alertdialog"
+                      aria-label={`Confirm deleting workspace ${ws.name}`}
+                      onKeyDown={(e) => {
+                        if (e.key.toLowerCase() === 'y') {
+                          e.preventDefault();
+                          onDelete(ws.id);
+                          setConfirmDeleteId(null);
+                          filterInputRef.current?.focus();
+                        } else if (e.key.toLowerCase() === 'n') {
+                          e.preventDefault();
+                          setConfirmDeleteId(null);
+                          filterInputRef.current?.focus();
+                        }
+                      }}
+                      className="flex flex-1 flex-wrap items-center justify-between gap-2"
+                    >
+                      <div className="min-w-0 text-xs">
+                        <span className="font-medium text-[#FCA5A5]">
+                          Delete &ldquo;{ws.name}&rdquo;
+                        </span>
+                        <span className="ml-1.5 font-mono text-[11px] text-[#A8B0BE]">
+                          ({counts.total} {counts.total === 1 ? 'task' : 'tasks'} · undoable with u)
+                        </span>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        <button
+                          type="button"
+                          title="Cancel deletion (Esc / n)"
+                          onClick={() => {
+                            setConfirmDeleteId(null);
+                            filterInputRef.current?.focus();
+                          }}
+                          className="rounded border border-[#31394A] bg-[#151A22] px-2.5 py-1 text-[11px] font-medium text-[#CBD2DE] transition-colors hover:bg-[#1E2532] focus-visible:outline-2 focus-visible:outline-[#E5A93C]"
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="button"
+                          autoFocus
+                          title={`Confirm deleting ${ws.name} (Enter / y)`}
+                          onClick={() => {
+                            onDelete(ws.id);
+                            setConfirmDeleteId(null);
+                            filterInputRef.current?.focus();
+                          }}
+                          className="rounded bg-[#DC2626] px-2.5 py-1 text-[11px] font-semibold text-white transition-colors hover:bg-[#EF4444] focus-visible:outline-2 focus-visible:outline-[#FCA5A5]"
+                        >
+                          Delete
+                        </button>
+                      </div>
+                    </div>
+                  ) : isEditing ? (
                     <form
                       onSubmit={(e) => {
                         e.preventDefault();
@@ -286,6 +352,7 @@ export function WorkspaceModal({
                         <button
                           type="button"
                           onClick={() => {
+                            setConfirmDeleteId(null);
                             setEditingId(ws.id);
                             setEditingName(ws.name);
                           }}
@@ -298,7 +365,10 @@ export function WorkspaceModal({
                         <button
                           type="button"
                           disabled={workspaces.length <= 1}
-                          onClick={() => onDelete(ws.id)}
+                          onClick={() => {
+                            setEditingId(null);
+                            setConfirmDeleteId(ws.id);
+                          }}
                           title={
                             workspaces.length <= 1
                               ? 'Cannot delete your only workspace'

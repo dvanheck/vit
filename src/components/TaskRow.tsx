@@ -26,6 +26,7 @@ interface TaskRowProps {
   isSelected: boolean;
   isFocused: boolean;
   isDragging: boolean;
+  completionPhase?: 'checking' | 'exiting';
   dropPlacement: 'before' | 'after' | null;
   canReorder: boolean;
   onSelect: (taskId: string) => void;
@@ -56,6 +57,7 @@ export function TaskRow({
   isSelected,
   isFocused,
   isDragging,
+  completionPhase,
   dropPlacement,
   canReorder,
   onSelect,
@@ -72,6 +74,7 @@ export function TaskRow({
   onDragEnd,
 }: TaskRowProps) {
   const isCompleted = task.bucket === 'completed';
+  const isCheckingOff = Boolean(completionPhase);
   const isObe = task.bucket === 'obe';
   const isIdea = task.bucket === 'ideas';
   const priorityInfo = PRIORITY_STYLE[task.priority];
@@ -88,17 +91,19 @@ export function TaskRow({
       data-testid={`task-row-${task.id}`}
       data-selected={isSelected ? 'true' : 'false'}
       data-rank={index + 1}
-      draggable={canReorder}
+      draggable={canReorder && !isCheckingOff}
       onDragStart={(e) => onDragStart(task.id, e)}
       onDragOver={(e) => onDragOver(task.id, e)}
       onDrop={(e) => onDrop(task.id, e)}
       onDragEnd={onDragEnd}
-      className={`group relative flex items-start gap-3 border-b border-[#181C24] px-3 py-2.5 transition-colors duration-150 sm:px-5 ${
-        isDragging
-          ? 'opacity-40 bg-[#141820]'
-          : isSelected
-            ? 'bg-[#151A22]'
-            : 'bg-transparent hover:bg-[#11151C]'
+      className={`group relative overflow-hidden border-b px-3 py-2.5 transition-colors duration-150 sm:px-5 ${
+        isCheckingOff
+          ? 'border-[#1E3B2E] bg-[#0F1F18]'
+          : isDragging
+            ? 'border-[#181C24] opacity-40 bg-[#141820]'
+            : isSelected
+              ? 'border-[#181C24] bg-[#151A22]'
+              : 'border-[#181C24] bg-transparent hover:bg-[#11151C]'
       }`}
     >
       {/* Drop insertion line */}
@@ -115,6 +120,13 @@ export function TaskRow({
         />
       )}
 
+      <div
+        className={`flex items-start gap-3 transition-all duration-300 ease-in ${
+          completionPhase === 'exiting'
+            ? '-translate-x-12 opacity-0 pointer-events-none'
+            : 'translate-x-0 opacity-100'
+        }`}
+      >
       {/* Cursor + Line/Rank Gutter */}
       <div className="flex w-11 shrink-0 items-center justify-end gap-1.5 pt-0.5 font-mono text-xs tabular-nums select-none">
         <span
@@ -151,7 +163,7 @@ export function TaskRow({
       <button
         type="button"
         role="checkbox"
-        aria-checked={isCompleted}
+        aria-checked={isCompleted || isCheckingOff}
         title={
           isCompleted
             ? 'Reopen task to Active (c / Space)'
@@ -168,17 +180,21 @@ export function TaskRow({
           e.stopPropagation();
           onToggleComplete(task.id);
         }}
-        className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-[4px] border transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#E5A93C] ${
-          isCompleted
-            ? 'border-[#34D399]/70 bg-[#34D399]/15 text-[#34D399]'
-            : isObe
-              ? 'border-[#384152] bg-[#12161D] text-[#7D8799] hover:border-[#E5A93C] hover:text-[#E5A93C]'
-              : isIdea
-                ? 'border-[#334663] bg-[#101826] text-[#60A5FA] hover:border-[#60A5FA]'
-                : 'border-[#384152] bg-[#0E1116] text-transparent hover:border-[#E5A93C]'
+        className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-[4px] border transition-all duration-150 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#E5A93C] ${
+          isCheckingOff
+            ? 'scale-110 border-[#34D399] bg-[#34D399] text-[#071610]'
+            : isCompleted
+              ? 'border-[#34D399]/70 bg-[#34D399]/15 text-[#34D399]'
+              : isObe
+                ? 'border-[#384152] bg-[#12161D] text-[#7D8799] hover:border-[#E5A93C] hover:text-[#E5A93C]'
+                : isIdea
+                  ? 'border-[#334663] bg-[#101826] text-[#60A5FA] hover:border-[#60A5FA]'
+                  : 'border-[#384152] bg-[#0E1116] text-transparent hover:border-[#E5A93C]'
         }`}
       >
-        {isObe ? (
+        {isCheckingOff ? (
+          <Check className="h-3.5 w-3.5 stroke-[3]" />
+        ) : isObe ? (
           <Minus className="h-3 w-3 stroke-[2.5]" />
         ) : isIdea ? (
           <Lightbulb className="h-3 w-3 stroke-[2.2]" />
@@ -197,14 +213,16 @@ export function TaskRow({
         className="min-w-0 flex-1 rounded-sm text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E5A93C]"
       >
         <div
-          className={`whitespace-pre-wrap break-words text-[14.5px] leading-snug ${
-            isCompleted
-              ? 'text-[#848E9F] line-through decoration-[#4B5364]'
-              : isObe
-                ? 'text-[#8F98A8] line-through decoration-[#5E6778]'
-                : isSelected
-                  ? 'text-[#F6F8FB] font-medium'
-                  : 'text-[#DCE1EA]'
+          className={`whitespace-pre-wrap break-words text-[14.5px] leading-snug transition-colors duration-150 ${
+            isCheckingOff
+              ? 'text-[#8ADBB8] line-through decoration-[#34D399]/80'
+              : isCompleted
+                ? 'text-[#848E9F] line-through decoration-[#4B5364]'
+                : isObe
+                  ? 'text-[#8F98A8] line-through decoration-[#5E6778]'
+                  : isSelected
+                    ? 'text-[#F6F8FB] font-medium'
+                    : 'text-[#DCE1EA]'
           }`}
         >
           {task.title}
@@ -362,6 +380,24 @@ export function TaskRow({
           <Trash2 className="h-3.5 w-3.5" />
         </button>
       </div>
+      </div>
+
+      {/* Tactile "Completed" stamp revealed as task slides off-screen */}
+      {isCheckingOff && (
+        <div
+          aria-live="polite"
+          className={`pointer-events-none absolute inset-0 flex items-center gap-2.5 px-5 font-mono text-xs font-semibold text-[#34D399] transition-all duration-200 delay-75 ${
+            completionPhase === 'exiting'
+              ? 'translate-x-0 opacity-100'
+              : 'translate-x-4 opacity-0'
+          }`}
+        >
+          <span className="flex h-5 w-5 items-center justify-center rounded-[4px] border border-[#34D399] bg-[#34D399]/20">
+            <Check className="h-3.5 w-3.5 stroke-[2.8]" />
+          </span>
+          <span>Completed</span>
+        </div>
+      )}
     </div>
   );
 }

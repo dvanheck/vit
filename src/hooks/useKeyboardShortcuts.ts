@@ -10,7 +10,6 @@ import {
   redoState,
   reorderTaskByStep,
   switchBucket,
-  toggleTaskComplete,
   undoState,
 } from '../utils/taskReducer';
 
@@ -39,6 +38,7 @@ interface UseKeyboardShortcutsOptions {
   openKeymap: () => void;
   openCommandMode: () => void;
   focusSearch: () => void;
+  toggleCompleteSelected: () => void;
   toggleRelativeNumbers: () => void;
   cyclePriorityFilter: () => void;
 }
@@ -72,6 +72,7 @@ export function useKeyboardShortcuts({
   openKeymap,
   openCommandMode,
   focusSearch,
+  toggleCompleteSelected,
   toggleRelativeNumbers,
   cyclePriorityFilter,
 }: UseKeyboardShortcutsOptions) {
@@ -321,9 +322,7 @@ export function useKeyboardShortcuts({
         case 'c':
         case ' ':
           event.preventDefault();
-          applyWorkspaceMutation((prev) =>
-            prev.selectedTaskId ? toggleTaskComplete(prev, prev.selectedTaskId) : prev
-          );
+          if (selectedTaskId) toggleCompleteSelected();
           break;
         case 'x':
           event.preventDefault();
@@ -405,6 +404,7 @@ export function useKeyboardShortcuts({
     selectedTaskId,
     setWorkspace,
     startFocusOnSelected,
+    toggleCompleteSelected,
     toggleFocusMuted,
     toggleFocusPhase,
     toggleFocusRunning,

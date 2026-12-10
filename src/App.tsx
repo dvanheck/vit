@@ -109,6 +109,20 @@ export default function App() {
   const [dragOverBucket, setDragOverBucket] = useState<TaskBucket | null>(null);
   const [dragOverWorkspaceId, setDragOverWorkspaceId] = useState<string | null>(null);
 
+  // Tactile check-off animation state per task ('checking' -> 'exiting' -> commit)
+  const [completingPhases, setCompletingPhases] = useState<
+    Record<string, 'checking' | 'exiting'>
+  >({});
+  const completionTimersRef = useRef<Map<string, number[]>>(new Map());
+
+  useEffect(() => {
+    const timers = completionTimersRef.current;
+    return () => {
+      timers.forEach((ids) => ids.forEach((id) => window.clearTimeout(id)));
+      timers.clear();
+    };
+  }, []);
+
   // Surface fatal Firestore errors to React ErrorBoundary
   if (fatalError) {
     throw fatalError;
@@ -219,6 +233,46 @@ export default function App() {
       focusTimer.startFocusForTask(taskId);
     },
     [focusTimer, setWorkspace]
+  );
+
+  const handleToggleComplete = useCallback(
+    (taskId: string) => {
+      if (completionTimersRef.current.has(taskId)) return;
+
+      const targetTask = workspace.tasks.find((t) => t.id === taskId);
+      const isVisibleUncompleted =
+        Boolean(targetTask) &&
+        targetTask?.bucket !== 'completed' &&
+        visibleTasks.some((t) => t.id === taskId);
+      const prefersReducedMotion =
+        typeof window !== 'undefined' &&
+        window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+
+      if (!isVisibleUncompleted || prefersReducedMotion) {
+        applyWorkspaceMutation((prev) => toggleTaskComplete(prev, taskId));
+        return;
+      }
+
+      setCompletingPhases((prev) => ({ ...prev, [taskId]: 'checking' }));
+
+      const slideTimer = window.setTimeout(() => {
+        setCompletingPhases((prev) => (prev[taskId] ? { ...prev, [taskId]: 'exiting' } : prev));
+      }, 220);
+
+      const commitTimer = window.setTimeout(() => {
+        completionTimersRef.current.delete(taskId);
+        setCompletingPhases((prev) => {
+          if (!(taskId in prev)) return prev;
+          const next = { ...prev };
+          delete next[taskId];
+          return next;
+        });
+        applyWorkspaceMutation((prev) => toggleTaskComplete(prev, taskId));
+      }, 720);
+
+      completionTimersRef.current.set(taskId, [slideTimer, commitTimer]);
+    },
+    [applyWorkspaceMutation, visibleTasks, workspace.tasks]
   );
 
   const handleExecuteCommand = useCallback(
@@ -392,6 +446,11 @@ export default function App() {
       setCommandMode(true);
     },
     focusSearch: () => searchInputRef.current?.focus(),
+    toggleCompleteSelected: () => {
+      if (workspace.selectedTaskId) {
+        handleToggleComplete(workspace.selectedTaskId);
+      }
+    },
     toggleRelativeNumbers: () => {
       setRelativeNumbers((prev) => {
         const next = !prev;
@@ -794,9 +853,7 @@ export default function App() {
           <FocusBar
             timer={focusTimer}
             task={focusedTask}
-            onCompleteTask={(taskId) =>
-              applyWorkspaceMutation((prev) => toggleTaskComplete(prev, taskId))
-            }
+            onCompleteTask={handleToggleComplete}
           />
 
           {/* Inline Quick Add / Idea Capture Bar (Top) */}
@@ -882,6 +939,7 @@ export default function App() {
                     isSelected={task.id === workspace.selectedTaskId}
                     isFocused={focusTimer.view !== 'closed' && focusTimer.taskId === task.id}
                     isDragging={draggingTaskId === task.id}
+                    completionPhase={completingPhases[task.id]}
                     dropPlacement={dropTarget?.taskId === task.id ? dropTarget.placement : null}
                     canReorder={canReorder}
                     onSelect={(taskId) =>
@@ -889,9 +947,7 @@ export default function App() {
                     }
                     onEdit={handleOpenTaskModal}
                     onStartFocus={handleStartFocus}
-                    onToggleComplete={(taskId) =>
-                      applyWorkspaceMutation((prev) => toggleTaskComplete(prev, taskId))
-                    }
+                    onToggleComplete={handleToggleComplete}
                     onMoveToBacklog={(taskId) =>
                       applyWorkspaceMutation((prev) => moveTaskToBucket(prev, taskId, 'backlog'))
                     }
@@ -965,9 +1021,7 @@ export default function App() {
       <FocusModal
         timer={focusTimer}
         task={focusedTask}
-        onCompleteTask={(taskId) =>
-          applyWorkspaceMutation((prev) => toggleTaskComplete(prev, taskId))
-        }
+        onCompleteTask={handleToggleComplete}
       />
 
       {/* Workspace Switcher & Manager Modal */}
